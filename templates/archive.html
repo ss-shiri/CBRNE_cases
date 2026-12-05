@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>CBRNE Research Archive</title>
+
+    <link rel="stylesheet" href="../assets/css/style.css">
+
+</head>
+
+<body>
+
+<header class="site-header">
+
+    <div class="container">
+
+        <h1>CBRNE Research Archive</h1>
+
+        <p>
+            Historical Documentation and Research Reports
+        </p>
+
+    </div>
+
+</header>
+
+
+<main class="container">
+
+    <section class="archive-introduction">
+
+        <h2>Research Archive</h2>
+
+        <p>
+            Browse previously documented research
+            reports and publicly available evidence.
+        </p>
+
+    </section>
+
+
+    <section class="archive-statistics">
+
+        <h2>Archive Statistics</h2>
+
+        <p>
+            Total Reports:
+            {{ reports | length }}
+        </p>
+
+    </section>
+
+
+    <section class="archive-list">
+
+        <h2>Available Reports</h2>
+
+        {% if reports %}
+
+        {% for report in reports %}
+
+        <article class="archive-card">
+
+            <h3>
+
+                <a href="{{ report.file }}">
+
+                    {{ report.title }}
+
+                </a>
+
+            </h3>
+
+            <p>
+
+                <strong>Date:</strong>
+                {{ report.date }}
+
+            </p>
+
+            <p>
+
+                <strong>Category:</strong>
+                {{ report.category }}
+
+            </p>
+
+            <p>
+
+                {{ report.summary }}
+
+            </p>
+
+            <p class="archive-status">
+
+                Status:
+                {{ report.status | default("Archived") }}
+
+            </p>
+
+        </article>
+
+        {% endfor %}
+
+        {% else %}
+
+        <p>
+            No archived reports are currently available.
+        </p>
+
+        {% endif %}
+
+    </section>
+
+</main>
+
+
+<footer class="site-footer">
+
+    <div class="container">
+
+        <p>
+            CBRNE Cases Research Archive
+        </p>
+
+    </div>
+
+</footer>
+
+</body>
+
+</html>

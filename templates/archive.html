@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport"
+content="width=device-width, initial-scale=1">
+
+<title>CBRNE Intelligence — Archive</title>
+
+<link rel="stylesheet"
+href="{{ site_url }}/assets/css/style.css">
+
+</head>
+
+<body>
+
+<div class="container">
+
+<header>
+
+<div class="brand">
+CBRNE INTELLIGENCE
+</div>
+
+<nav>
+
+<a href="{{ site_url }}/index.html">
+Current Report
+</a>
+
+<a href="{{ site_url }}/archive.html">
+Archive
+</a>
+
+</nav>
+
+</header>
+
+<section class="hero">
+
+<div class="badge">
+REPORT REPOSITORY
+</div>
+
+<h1>Weekly OSINT Archive</h1>
+
+<p>
+Historical CBRNE public safety dossiers.
+</p>
+
+</section>
+
+
+<section class="content">
+
+{% if entries %}
+
+{% for entry in entries %}
+
+<article class="archive-item">
+
+<h2>
+{{ entry.case_id }}
+</h2>
+
+<h3>
+{{ entry.title }}
+</h3>
+
+<p>
+{{ entry.country }}
+—
+{{ entry.category }}
+</p>
+
+<p>
+{{ entry.date_range }}
+</p>
+
+<a href="{{ site_url }}/{{ entry.en_file }}">
+English Report
+</a>
+
+|
+
+<a href="{{ site_url }}/{{ entry.native_file }}">
+Native Report
+</a>
+
+</article>
+
+{% endfor %}
+
+{% else %}
+
+<p>No archived reports available.</p>
+
+{% endif %}
+
+</section>
+
+<footer>
+CBRNE Intelligence
+</footer>
+
+</div>
+
+</body>
+</html>

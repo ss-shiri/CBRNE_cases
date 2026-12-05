@@ -1,6 +1,7 @@
 name: Weekly CBRNE Intelligence Pipeline
 
 on:
+
   schedule:
     - cron: "0 7 * * 1"
 
@@ -14,122 +15,62 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+
   generate-and-publish:
 
     runs-on: ubuntu-latest
+
     timeout-minutes: 30
 
     steps:
-
-      # ----------------------------------------
-      # 1. CHECKOUT
-      # ----------------------------------------
 
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # ----------------------------------------
-      # 2. PYTHON
-      # ----------------------------------------
-
-      - name: Set Up Python
+      - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-
-      # ----------------------------------------
-      # 3. INSTALL DEPENDENCIES
-      # ----------------------------------------
+          cache-dependency-path: requirements.txt
 
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install --upgrade google-genai jinja2
-
-      # ----------------------------------------
-      # 4. VALIDATE FILES
-      # ----------------------------------------
+          pip install -r requirements.txt
 
       - name: Validate Python
         run: |
           python -m compileall -q scripts
 
-      # ----------------------------------------
-      # 5. CHECK MODEL CONFIGURATION
-      # ----------------------------------------
-
-      - name: Verify Gemini Configuration
-        env:
-          GEMINI_MODEL: gemini-3.5-flash-lite
-        run: |
-          echo "Checking Gemini configuration..."
-
-          echo "Model: $GEMINI_MODEL"
-
-          if grep -n "gemini-2.5-flash" scripts/build_dossier.py; then
-            echo "ERROR: Deprecated model reference found."
-            exit 1
-          fi
-
-          if [ ! -f templates/dossier.html ]; then
-            echo "ERROR: dossier.html template missing."
-            exit 1
-          fi
-
-          echo "Configuration check passed."
-
-      # ----------------------------------------
-      # 6. BUILD WEBSITE AND TELEGRAM
-      # ----------------------------------------
-
-      - name: Build Dossier and Publish Telegram
+      - name: Generate CBRNE Dossier
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-
-          GEMINI_MODEL: gemini-3.5-flash-lite
-
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-
-          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
           SITE_URL: https://ss-shiri.github.io/CBRNE_cases
-
-          PUBLISH_TELEGRAM: "true"
-
         run: |
           python scripts/build_dossier.py
 
-      # ----------------------------------------
-      # 7. CHECK OUTPUT
-      # ----------------------------------------
-
       - name: Verify Generated Files
         run: |
-
           test -s index.html
           test -s index-native.html
           test -s archive.html
           test -s latest.json
-          test -s archive/manifest.json
 
           python -c "
           import json
-          with open('latest.json', encoding='utf-8') as f:
-              data = json.load(f)
-          assert data.get('case_id')
-          assert data.get('en')
-          assert data.get('native')
+          data=json.load(open('latest.json'))
+          assert data['case_id']
+          assert data['sources']
+          assert data['en']['title']
+          assert data['native']['title']
           print('Generated dossier validation passed.')
           "
 
-      # ----------------------------------------
-      # 8. COMMIT AND PUSH
-      # ----------------------------------------
-
-      - name: Commit and Push Website
+      - name: Commit Website and Archive
         run: |
 
           git config user.name "github-actions[bot]"
@@ -137,42 +78,41 @@ jobs:
           git config user.email \
             "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add \
-            index.html \
-            index-native.html \
-            archive.html \
-            latest.json \
-            archive/
+          git add index.html \
+                  index-native.html \
+                  archive.html \
+                  latest.json \
+                  archive/
 
           if git diff --cached --quiet; then
-
-            echo "No website changes detected."
-
+            echo "No website changes."
           else
-
-            git commit -m \
-              "chore: publish weekly CBRNE dossier"
-
+            git commit -m "chore: publish weekly CBRNE dossier"
             git push
-
           fi
 
-      # ----------------------------------------
-      # 9. SUMMARY
-      # ----------------------------------------
+      - name: Publish Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          SITE_URL: https://ss-shiri.github.io/CBRNE_cases
+        run: |
+          python scripts/publish_telegram.py
 
-      - name: Pipeline Summary
+      - name: Save Telegram Publication State
         if: always()
         run: |
 
-          echo "## CBRNE Weekly Pipeline" >> $GITHUB_STEP_SUMMARY
+          git config user.name "github-actions[bot]"
 
-          echo "" >> $GITHUB_STEP_SUMMARY
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
 
-          echo "- Website: https://ss-shiri.github.io/CBRNE_cases/" >> $GITHUB_STEP_SUMMARY
+          git add .telegram-published.json
 
-          echo "- Archive: https://ss-shiri.github.io/CBRNE_cases/archive.html" >> $GITHUB_STEP_SUMMARY
-
-          echo "- Telegram publishing: Enabled" >> $GITHUB_STEP_SUMMARY
-
-          echo "- Model: gemini-3.5-flash-lite" >> $GITHUB_STEP_SUMMARY
+          if git diff --cached --quiet; then
+            echo "No Telegram state changes."
+          else
+            git commit -m "chore: record Telegram publication state"
+            git push
+          fi

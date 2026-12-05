@@ -1,0 +1,75 @@
+name: Repository Validation
+
+on:
+  push:
+    branches:
+      - main
+      - master
+
+  pull_request:
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  validate:
+
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          fi
+
+      - name: Check Python Syntax
+        run: |
+          python -m compileall -q scripts
+
+      - name: Validate JSON Files
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          files = list(Path(".").rglob("*.json"))
+
+          for file in files:
+              try:
+                  with file.open(
+                      "r",
+                      encoding="utf-8"
+                  ) as f:
+                      json.load(f)
+
+                  print(f"VALID: {file}")
+
+              except Exception as exc:
+                  print(f"INVALID: {file}")
+                  raise exc
+
+          print(f"Checked {len(files)} JSON files.")
+          PY
+
+      - name: Run Tests
+        run: |
+          if [ -d tests ]; then
+            python -m pytest tests -v
+          else
+            echo "No tests directory found. Skipping."
+          fi

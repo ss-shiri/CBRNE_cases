@@ -1,6 +1,6 @@
 name: Weekly CBRNE Intelligence Pipeline
 
-on: schedule:
+"on": schedule:
 
 - cron: "0 7 * * 1"
 
@@ -11,11 +11,7 @@ permissions: contents: write
 
 concurrency: group: cbrne-weekly-pipeline cancel-in-progress: false
 
-jobs: generate-and-publish: name: Generate and Publish CBRNE Dossier
-
-runs-on: ubuntu-latest
-
-timeout-minutes: 30
+jobs: generate-and-publish: name: Generate and Publish CBRNE Dossier runs-on: ubuntu-latest timeout-minutes: 30
 
 env:
   PYTHONUNBUFFERED: "1"
@@ -35,6 +31,7 @@ steps:
       python-version: "3.12"
 
   - name: Check Required Files
+    shell: bash
     run: |
       set -euo pipefail
 
@@ -45,6 +42,7 @@ steps:
       echo "Repository structure OK."
 
   - name: Install Dependencies
+    shell: bash
     run: |
       set -euo pipefail
 
@@ -52,6 +50,7 @@ steps:
       pip install -r requirements.txt
 
   - name: Validate Python
+    shell: bash
     run: |
       set -euo pipefail
 
@@ -61,6 +60,7 @@ steps:
       echo "Python validation successful."
 
   - name: Validate OpenRouter Secret
+    shell: bash
     env:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
     run: |
@@ -74,6 +74,7 @@ steps:
       echo "OpenRouter API key is configured."
 
   - name: Generate CBRNE Dossier
+    shell: bash
     env:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || 'openrouter/free' }}
@@ -87,6 +88,7 @@ steps:
       python scripts/build_dossier.py
 
   - name: Validate Generated Pages
+    shell: bash
     run: |
       set -euo pipefail
 
@@ -100,6 +102,7 @@ steps:
       done
 
   - name: Commit and Push
+    shell: bash
     run: |
       set -euo pipefail
 
@@ -124,15 +127,4 @@ steps:
         echo "Status: SUCCESS"
         echo "AI Provider: OpenRouter"
         echo "Model: ${OPENROUTER_MODEL}"
-        echo "Website: ${SITE_URL}"
-      } >> "$GITHUB_STEP_SUMMARY"
-
-  - name: Failure Summary
-    if: failure()
-    run: |
-      {
-        echo "# CBRNE Pipeline FAILED"
-        echo ""
-        echo "AI Provider: OpenRouter"
-        echo "Check the first failed step."
-      } >> "$GITHUB_STEP_SUMMARY"
+        echo "Website: ${SITE

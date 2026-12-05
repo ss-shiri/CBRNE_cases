@@ -3,7 +3,6 @@ name: Weekly CBRNE Intelligence Pipeline
 on:
   schedule:
     - cron: "0 7 * * 1"
-
   workflow_dispatch:
 
 permissions:
@@ -15,11 +14,8 @@ concurrency:
 
 jobs:
   generate-and-publish:
-
     name: Generate and Publish CBRNE Dossier
-
     runs-on: ubuntu-latest
-
     timeout-minutes: 30
 
     env:
@@ -27,13 +23,12 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
 
     steps:
-
       - name: Checkout Repository
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      - name: Setup Python
+      - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -41,126 +36,89 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Check Required Files
+        shell: bash
         run: |
           set -euo pipefail
-
           test -f requirements.txt
           test -f scripts/build_dossier.py
           test -f templates/dossier.html
-
           echo "Repository structure OK."
 
       - name: Install Dependencies
+        shell: bash
         run: |
           set -euo pipefail
-
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          python -m pip install -r requirements.txt
 
       - name: Validate Python
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m compileall -q scripts
+          echo "Python validation successful."
+
+      - name: Validate Configuration
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        shell: bash
         run: |
           set -euo pipefail
 
-          python -m compileall -q scripts
+          if [[ -z "${OPENROUTER_API_KEY:-}" ]]; then
+            echo "::error::OPENROUTER_API_KEY is missing. Add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
 
-          echo "Python validation successful."
+          echo "Required configuration is present."
 
       - name: Generate CBRNE Dossier
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: openrouter/free
-          
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-
           SITE_URL: https://ss-shiri.github.io/CBRNE_cases/
-          PUBLISH_TELEGRAM: "true"
-          
+        shell: bash
         run: |
           set -euo pipefail
-          python scripts/build_dossier.py
-
-          test -n "$OPENROUTER_API_KEY" || {
-            echo "::error::OPENROUTER_API_KEY missing"
-            exit 1
-          }
-
-          test -n "$TELEGRAM_BOT_TOKEN" || {
-            echo "::error::TELEGRAM_BOT_TOKEN missing"
-            exit 1
-          }
-
-          test -n "$TELEGRAM_CHANNEL_ID" || {
-            echo "::error::TELEGRAM_CHANNEL_ID missing"
-            exit 1
-          }
-
-          echo "Configuration validated."
-
-      - name: Build CBRNE Dossier
-        env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-
-          OPENROUTER_MODEL: openrouter/free
-
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-
-          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-
-          SITE_URL: https://ss-shiri.github.io/CBRNE_cases/
-
-          PUBLISH_TELEGRAM: "true"
-
-        run: |
-          set -euo pipefail
-
           python scripts/build_dossier.py
 
       - name: Validate Generated Pages
+        shell: bash
         run: |
           set -euo pipefail
 
-          for file in index.html index-native.html archive.html; do
-
+          for file in index.html index-native.html archive.html latest.json; do
             if [[ ! -s "$file" ]]; then
-              echo "::error::Missing generated file: $file"
+              echo "::error::Missing or empty generated file: $file"
               exit 1
             fi
-
             echo "VALID: $file"
-
           done
 
       - name: Commit and Push
+        shell: bash
         run: |
           set -euo pipefail
 
           git config user.name "github-actions[bot]"
-
-          git config user.email \
-            "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add -A
 
           if git diff --cached --quiet; then
-
             echo "No changes to commit."
-
           else
-
-            git commit -m \
-              "chore: publish weekly CBRNE dossier"
-
+            git commit -m "chore: publish weekly CBRNE dossier"
             git push origin "HEAD:${GITHUB_REF_NAME}"
-
           fi
 
       - name: Success Summary
         if: success()
+        shell: bash
         run: |
           {
             echo "# CBRNE Pipeline"
-            echo ""
+            echo
             echo "Status: SUCCESS"
             echo "AI Provider: OpenRouter"
             echo "Model: openrouter/free"
@@ -169,18 +127,12 @@ jobs:
 
       - name: Failure Summary
         if: failure()
+        shell: bash
         run: |
           {
             echo "# CBRNE Pipeline FAILED"
-            echo ""
-            echo "Check the failed step and its logs."
-            echo ""
-            echo "Possible causes:"
-            echo "- OpenRouter API error"
-            echo "- Model unavailable"
-            echo "- Web search error"
-            echo "- Invalid JSON response"
-            echo "- HTML rendering error"
-            echo "- Telegram publishing error"
-            echo "- Git push permission error"
+            echo
+            echo "Review the failed step and its logs."
+            echo
+            echo "Check that OPENROUTER_API_KEY is configured as an Actions secret, and review the OpenRouter API response if generation failed."
           } >> "$GITHUB_STEP_SUMMARY"

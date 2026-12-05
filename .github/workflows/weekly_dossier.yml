@@ -1,17 +1,21 @@
 name: Weekly CBRNE Intelligence Pipeline
 
-on: schedule:
+"on": workflow_dispatch:
 
-- cron: "0 7 * * 1"
+schedule:
 
+- cron: '0 7 * * 1'
 
-workflow_dispatch:
 
 permissions: contents: write
 
 concurrency: group: cbrne-weekly-pipeline cancel-in-progress: false
 
-jobs: generate-and-publish: name: Generate and Publish CBRNE Dossier runs-on: ubuntu-latest timeout-minutes: 30
+jobs: generate-and-publish: name: Generate and Publish CBRNE Dossier
+
+runs-on: ubuntu-latest
+
+timeout-minutes: 30
 
 env:
   PYTHONUNBUFFERED: "1"
@@ -29,54 +33,34 @@ steps:
       python-version: "3.12"
 
   - name: Validate Repository
-    shell: bash
     run: |
       set -euo pipefail
-
       test -f requirements.txt
       test -f scripts/build_dossier.py
 
-      echo "Repository validation successful."
-
   - name: Install Dependencies
-    shell: bash
     run: |
       set -euo pipefail
       python -m pip install --upgrade pip
       python -m pip install -r requirements.txt
 
-  - name: Validate Python Syntax
-    shell: bash
+  - name: Validate Python
     run: |
       set -euo pipefail
       python -m compileall -q scripts
       python -m py_compile config.py
 
-      echo "Python syntax validation successful."
-
-  - name: Validate OpenRouter Configuration
-    shell: bash
+  - name: Validate OpenRouter Secret
     env:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
     run: |
       set -euo pipefail
-
       if [[ -z "$OPENROUTER_API_KEY" ]]; then
         echo "::error::OPENROUTER_API_KEY is missing."
         exit 1
       fi
 
-      echo "OpenRouter API key detected."
-
-      if [[ -z "$OPENROUTER_MODEL" ]]; then
-        echo "Using model configured in Python."
-      else
-        echo "OpenRouter model configured."
-      fi
-
   - name: Generate CBRNE Dossier
-    shell: bash
     env:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
@@ -89,20 +73,17 @@ steps:
       python scripts/build_dossier.py
 
   - name: Validate Generated Files
-    shell: bash
     run: |
       set -euo pipefail
 
       for file in index.html index-native.html archive.html latest.json; do
-        if [[ ! -s "$file" ]]; then
+        test -s "$file" || {
           echo "::error::Missing generated file: $file"
           exit 1
-        fi
-        echo "VALID: $file"
+        }
       done
 
   - name: Commit and Push
-    shell: bash
     run: |
       set -euo pipefail
 
@@ -111,31 +92,19 @@ steps:
 
       git add -A
 
-      if git diff --cached --quiet; then
-        echo "No changes to commit."
-      else
+      if ! git diff --cached --quiet; then
         git commit -m "chore: publish weekly CBRNE dossier"
         git push origin "HEAD:${GITHUB_REF_NAME}"
+      else
+        echo "No changes to commit."
       fi
 
   - name: Success Summary
     if: success()
     run: |
-      {
-        echo "# CBRNE Pipeline"
-        echo ""
-        echo "Status: SUCCESS"
-        echo "Provider: OpenRouter"
-        echo "Website: https://ss-shiri.github.io/CBRNE_cases/"
-      } >> "$GITHUB_STEP_SUMMARY"
+      echo "CBRNE pipeline completed successfully." >> "$GITHUB_STEP_SUMMARY"
 
   - name: Failure Summary
     if: failure()
     run: |
-      {
-        echo "# CBRNE Pipeline FAILED"
-        echo ""
-        echo "Check the first failed step."
-        echo "Provider: OpenRouter"
-        echo "Gemini is not used by this workflow."
-      } >> "$GITHUB_STEP_SUMMARY"
+      echo "CBRNE pipeline failed. Check the first failed step." >> "$GITHUB_STEP_SUMMARY"

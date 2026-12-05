@@ -1,8 +1,8 @@
-from scripts.validation.validate_dossier import (
+from scripts.publishing.validation.validate_dossier import (
     validate_dossier
 )
 
-from scripts.validation.validate_sources import (
+from scripts.publishing.validation.validate_sources import (
     validate_sources
 )
 

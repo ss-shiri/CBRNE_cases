@@ -9,10 +9,13 @@ import sys
 import shutil
 from pathlib import Path
 from urllib.parse import urlparse
-
-from google import genai
-from google.genai import types
-
+import os
+import json
+import re
+import time
+import urllib.request
+import urllib.error
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 

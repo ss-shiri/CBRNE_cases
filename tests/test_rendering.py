@@ -3,7 +3,7 @@ from scripts.publishing.renderer import (
     save_dossier
 )
 
-from scripts.validation.validate_output import (
+from scripts.publishing.validation.validate_output import (
     validate_output
 )
 

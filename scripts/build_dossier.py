@@ -1,18 +1,22 @@
 from __future__ import annotations
 
-import datetime
+import datetime as dt
+import html
 import json
-import logging
 import os
 import re
 import shutil
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from google import genai
 from google.genai import types
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FileSystemLoader
 
 
 # ============================================================
@@ -23,18 +27,30 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 
 ARCHIVE_DIR = ROOT_DIR / "archive"
 TEMPLATES_DIR = ROOT_DIR / "templates"
+
 MANIFEST_PATH = ARCHIVE_DIR / "manifest.json"
+LATEST_JSON = ROOT_DIR / "latest.json"
 
 INDEX_EN = ROOT_DIR / "index.html"
 INDEX_NATIVE = ROOT_DIR / "index-native.html"
 ARCHIVE_INDEX = ROOT_DIR / "archive.html"
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-
 GEMINI_MODEL = os.getenv(
     "GEMINI_MODEL",
     "gemini-3.5-flash-lite"
 ).strip()
+
+SITE_URL = os.getenv(
+    "SITE_URL",
+    "https://ss-shiri.github.io/CBRNE_cases"
+).rstrip("/")
+
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHANNEL = os.getenv("TELEGRAM_CHANNEL_ID", "").strip()
+
+PUBLISH_TELEGRAM = (
+    os.getenv("PUBLISH_TELEGRAM", "false").lower() == "true"
+)
 
 RTL_LANG_CODES = {
     "ar", "he", "fa", "ur", "ps", "yi", "dv"
@@ -61,23 +77,9 @@ ALLOWED_CONFIDENCE = {
     "High",
 }
 
-MINIMUM_SOURCES = 2
-
 
 # ============================================================
-# LOGGING
-# ============================================================
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s",
-)
-
-logger = logging.getLogger("CBRNE-DOSSIER")
-
-
-# ============================================================
-# USER INTERFACE LABELS
+# USER INTERFACE
 # ============================================================
 
 EN_UI = {
@@ -100,7 +102,7 @@ EN_UI = {
     "no_archive": "No prior weekly dossiers archived yet.",
     "disclaimer": (
         "For analytical and safety awareness only. "
-        "No hazardous synthesis or weapon construction instructions."
+        "No hazardous synthesis or operational instructions."
     ),
 }
 
@@ -127,29 +129,38 @@ NATIVE_UI_FALLBACK = {
 
 
 # ============================================================
-# DATE MANAGEMENT
+# DATE
 # ============================================================
 
 def get_week_stamp(
-    now: datetime.datetime,
+    now: dt.datetime,
 ) -> tuple[str, str]:
 
     iso_year, iso_week, _ = now.isocalendar()
 
     case_id = f"CASE-{iso_year}-W{iso_week:02d}"
 
-    start_dt = now - datetime.timedelta(days=7)
+    monday = (
+        now - dt.timedelta(days=now.weekday())
+    ).replace(
+        hour=0,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+
+    sunday = monday + dt.timedelta(days=6)
 
     date_range = (
-        f"{start_dt.strftime('%Y-%m-%d')} "
-        f"to {now.strftime('%Y-%m-%d')}"
+        f"{monday.strftime('%Y-%m-%d')} "
+        f"to {sunday.strftime('%Y-%m-%d')}"
     )
 
     return case_id, date_range
 
 
 # ============================================================
-# MANIFEST MANAGEMENT
+# MANIFEST
 # ============================================================
 
 def load_manifest() -> list[dict[str, Any]]:
@@ -158,25 +169,19 @@ def load_manifest() -> list[dict[str, Any]]:
         return []
 
     try:
-
         data = json.loads(
             MANIFEST_PATH.read_text(encoding="utf-8")
         )
 
-        if isinstance(data, list):
-            return data
+        return data if isinstance(data, list) else []
 
-        logger.warning("Manifest format is invalid.")
-
-    except (json.JSONDecodeError, OSError) as exc:
-
-        logger.warning("Could not load manifest: %s", exc)
-
-    return []
+    except (json.JSONDecodeError, OSError):
+        print("WARNING: Could not read archive manifest.")
+        return []
 
 
 def save_manifest(
-    entries: list[dict[str, Any]],
+    entries: list[dict[str, Any]]
 ) -> None:
 
     ARCHIVE_DIR.mkdir(
@@ -184,9 +189,7 @@ def save_manifest(
         exist_ok=True,
     )
 
-    temporary_path = MANIFEST_PATH.with_suffix(".tmp")
-
-    temporary_path.write_text(
+    MANIFEST_PATH.write_text(
         json.dumps(
             entries,
             indent=2,
@@ -195,11 +198,9 @@ def save_manifest(
         encoding="utf-8",
     )
 
-    temporary_path.replace(MANIFEST_PATH)
-
 
 # ============================================================
-# ARCHIVE MANAGEMENT
+# ARCHIVE PREVIOUS DOSSIER
 # ============================================================
 
 def archive_previous_issue(
@@ -208,7 +209,6 @@ def archive_previous_issue(
 ) -> list[dict[str, Any]]:
 
     if not INDEX_EN.exists():
-        logger.info("No previous English dossier found.")
         return manifest
 
     html_text = INDEX_EN.read_text(
@@ -216,29 +216,27 @@ def archive_previous_issue(
     )
 
     match = re.search(
-        r"<title>\s*(CASE-\d{4}-W\d{2})\s+—\s+(.*?)\s*</title>",
+        r"<title>\s*(CASE-\d{4}-W\d{2})\s+—\s+(.*?)</title>",
         html_text,
         re.IGNORECASE | re.DOTALL,
     )
 
     if not match:
-        logger.info(
-            "Existing page is not a generated dossier."
-        )
+        print("No previous generated dossier to archive.")
         return manifest
 
     previous_case_id = match.group(1).strip()
-    previous_title = match.group(2).strip()
+    previous_title = html.unescape(
+        match.group(2).strip()
+    )
 
     if previous_case_id == current_case_id:
-        logger.info("Current dossier already exists.")
         return manifest
 
     if any(
         item.get("case_id") == previous_case_id
         for item in manifest
     ):
-        logger.info("Previous dossier already archived.")
         return manifest
 
     ARCHIVE_DIR.mkdir(
@@ -246,13 +244,13 @@ def archive_previous_issue(
         exist_ok=True,
     )
 
-    english_filename = (
+    en_filename = (
         f"{previous_case_id.lower()}-en.html"
     )
 
     shutil.copy2(
         INDEX_EN,
-        ARCHIVE_DIR / english_filename,
+        ARCHIVE_DIR / en_filename,
     )
 
     native_filename = None
@@ -265,13 +263,15 @@ def archive_previous_issue(
         )
 
         lang_match = re.search(
-            r'<html[^>]*\blang="([^"]+)"',
+            r'<html[^>]*\blang=["\']([^"\']+)',
             native_html,
             re.IGNORECASE,
         )
 
         if lang_match:
-            native_code = lang_match.group(1).strip()
+            native_code = (
+                lang_match.group(1).strip().lower()
+            )
 
         native_filename = (
             f"{previous_case_id.lower()}-{native_code}.html"
@@ -290,95 +290,79 @@ def archive_previous_issue(
             "category": "CBRNE",
             "country": "International",
             "title_en": previous_title,
-            "en_file": english_filename,
+            "en_file": en_filename,
             "native_file": native_filename,
             "native_label": native_code.upper(),
         },
     )
 
-    logger.info(
-        "Archived previous dossier: %s",
-        previous_case_id,
-    )
+    print(f"Archived previous dossier: {previous_case_id}")
 
     return manifest
 
 
 # ============================================================
-# JSON PARSING
+# JSON PARSER
 # ============================================================
 
 def parse_json_safely(
     raw_text: str,
 ) -> dict[str, Any]:
 
+    if not raw_text:
+        raise RuntimeError(
+            "Gemini returned an empty response."
+        )
+
     cleaned = raw_text.strip()
 
-    if cleaned.startswith("```"):
+    cleaned = re.sub(
+        r"^```(?:json)?\s*",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
 
-        cleaned = re.sub(
-            r"^```(?:json)?\s*",
-            "",
-            cleaned,
-            flags=re.IGNORECASE,
-        )
-
-        cleaned = re.sub(
-            r"\s*```$",
-            "",
-            cleaned,
-        )
+    cleaned = re.sub(
+        r"\s*```$",
+        "",
+        cleaned,
+    )
 
     try:
+        result = json.loads(cleaned)
 
-        data = json.loads(cleaned)
+    except json.JSONDecodeError:
 
-    except json.JSONDecodeError as exc:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
 
-        raise ValueError(
-            f"Gemini returned invalid JSON: {exc}"
-        ) from exc
+        if start < 0 or end < 0:
+            raise RuntimeError(
+                "Gemini did not return valid JSON."
+            )
 
-    if not isinstance(data, dict):
-        raise ValueError("JSON root must be an object.")
-
-    return data
-
-
-# ============================================================
-# URL VALIDATION
-# ============================================================
-
-def validate_source_url(url: str) -> bool:
-
-    if not isinstance(url, str):
-        return False
-
-    try:
-
-        parsed = urlparse(url)
-
-        return (
-            parsed.scheme in {"http", "https"}
-            and bool(parsed.netloc)
-            and not parsed.username
-            and not parsed.password
+        result = json.loads(
+            cleaned[start:end + 1]
         )
 
-    except ValueError:
+    if not isinstance(result, dict):
+        raise RuntimeError(
+            "Gemini response must be a JSON object."
+        )
 
-        return False
+    return result
 
 
 # ============================================================
-# DOSSIER VALIDATION
+# VALIDATION
 # ============================================================
 
-def validate_dossier(
+def validate_payload(
     data: dict[str, Any],
-) -> None:
+) -> dict[str, Any]:
 
-    required_fields = [
+    required = [
         "category",
         "severity",
         "confidence",
@@ -391,87 +375,59 @@ def validate_dossier(
         "sources",
     ]
 
-    for field in required_fields:
-
-        if field not in data:
-            raise ValueError(
-                f"Missing required field: {field}"
+    for key in required:
+        if key not in data:
+            raise RuntimeError(
+                f"Gemini response is missing field: {key}"
             )
 
     if data["category"] not in ALLOWED_CATEGORIES:
-        raise ValueError("Invalid CBRNE category.")
+        raise RuntimeError("Invalid CBRNE category.")
 
     if data["severity"] not in ALLOWED_SEVERITIES:
-        raise ValueError("Invalid severity.")
+        raise RuntimeError("Invalid severity.")
 
     if data["confidence"] not in ALLOWED_CONFIDENCE:
-        raise ValueError("Invalid confidence.")
+        raise RuntimeError("Invalid confidence.")
 
     for language in ("en", "native"):
 
         section = data[language]
 
         if not isinstance(section, dict):
-            raise ValueError(
+            raise RuntimeError(
                 f"Invalid {language} section."
             )
-
-        required = [
-            "title",
-            "executive_summary",
-            "technical_analysis",
-            "osint_findings",
-            "timeline",
-        ]
-
-        for field in required:
-
-            if field not in section:
-                raise ValueError(
-                    f"Missing {language}.{field}"
-                )
 
         for field in (
             "title",
             "executive_summary",
             "technical_analysis",
+            "osint_findings",
+            "timeline",
         ):
 
-            if not isinstance(section[field], str) or not section[field].strip():
-                raise ValueError(
-                    f"Invalid {language}.{field}"
+            if field not in section:
+                raise RuntimeError(
+                    f"Missing {language}.{field}"
                 )
 
-        if not isinstance(section["osint_findings"], list):
-            raise ValueError(
-                f"Invalid {language}.osint_findings"
+        if not isinstance(
+            section["osint_findings"], list
+        ):
+            raise RuntimeError(
+                f"{language}.osint_findings must be a list."
             )
 
-        if not isinstance(section["timeline"], list):
-            raise ValueError(
-                f"Invalid {language}.timeline"
+        if not isinstance(
+            section["timeline"], list
+        ):
+            raise RuntimeError(
+                f"{language}.timeline must be a list."
             )
-
-        for event in section["timeline"]:
-
-            if not isinstance(event, dict):
-                raise ValueError("Invalid timeline entry.")
-
-            if not event.get("date") or not event.get("event"):
-                raise ValueError("Incomplete timeline entry.")
-
-    native = data["native"]
-
-    if not isinstance(native.get("ui_labels"), dict):
-        raise ValueError("Missing native.ui_labels.")
 
     if not isinstance(data["sources"], list):
-        raise ValueError("Sources must be a list.")
-
-    if len(data["sources"]) < MINIMUM_SOURCES:
-        raise ValueError(
-            "Insufficient number of sources."
-        )
+        raise RuntimeError("Sources must be a list.")
 
     valid_sources = []
 
@@ -480,209 +436,48 @@ def validate_dossier(
         if not isinstance(source, dict):
             continue
 
-        required_source_fields = [
-            "title",
-            "url",
-            "publisher",
-            "language_label",
-        ]
+        url = str(source.get("url", "")).strip()
 
-        if not all(
-            source.get(field)
-            for field in required_source_fields
+        parsed = urlparse(url)
+
+        if (
+            parsed.scheme not in ("https", "http")
+            or not parsed.netloc
         ):
             continue
 
-        if not validate_source_url(source["url"]):
-            continue
+        valid_sources.append({
+            "title": str(
+                source.get("title", "Source")
+            ),
+            "url": url,
+            "publisher": str(
+                source.get("publisher", "")
+            ),
+            "language_label": str(
+                source.get("language_label", "EN")
+            ),
+        })
 
-        valid_sources.append(source)
-
-    if len(valid_sources) < MINIMUM_SOURCES:
-        raise ValueError(
-            "Not enough valid source URLs."
+    if not valid_sources:
+        raise RuntimeError(
+            "No valid source URLs were returned."
         )
 
     data["sources"] = valid_sources
 
+    native = data["native"]
 
-# ============================================================
-# GEMINI RESPONSE SCHEMA
-# ============================================================
-
-def build_response_schema() -> types.Schema:
-
-    timeline_item = types.Schema(
-        type=types.Type.OBJECT,
-        required=["date", "event"],
-        properties={
-            "date": types.Schema(
-                type=types.Type.STRING
-            ),
-            "event": types.Schema(
-                type=types.Type.STRING
-            ),
-        },
+    native.setdefault(
+        "ui_labels",
+        {},
     )
 
-    language_section = types.Schema(
-        type=types.Type.OBJECT,
-        required=[
-            "title",
-            "executive_summary",
-            "technical_analysis",
-            "osint_findings",
-            "timeline",
-        ],
-        properties={
-            "title": types.Schema(
-                type=types.Type.STRING
-            ),
-            "executive_summary": types.Schema(
-                type=types.Type.STRING
-            ),
-            "technical_analysis": types.Schema(
-                type=types.Type.STRING
-            ),
-            "osint_findings": types.Schema(
-                type=types.Type.ARRAY,
-                items=types.Schema(
-                    type=types.Type.STRING
-                ),
-            ),
-            "timeline": types.Schema(
-                type=types.Type.ARRAY,
-                items=timeline_item,
-            ),
-        },
-    )
-
-    ui_labels = types.Schema(
-        type=types.Type.OBJECT,
-        required=list(NATIVE_UI_FALLBACK.keys())[:-3] + [
-            "executive_summary",
-            "technical_analysis",
-            "osint_findings",
-            "timeline",
-            "sources_and_docs",
-        ],
-        properties={
-            key: types.Schema(
-                type=types.Type.STRING
-            )
-            for key in NATIVE_UI_FALLBACK
-        },
-    )
-
-    native_section = types.Schema(
-        type=types.Type.OBJECT,
-        required=[
-            "title",
-            "executive_summary",
-            "technical_analysis",
-            "osint_findings",
-            "timeline",
-            "ui_labels",
-        ],
-        properties={
-            "title": types.Schema(
-                type=types.Type.STRING
-            ),
-            "executive_summary": types.Schema(
-                type=types.Type.STRING
-            ),
-            "technical_analysis": types.Schema(
-                type=types.Type.STRING
-            ),
-            "osint_findings": types.Schema(
-                type=types.Type.ARRAY,
-                items=types.Schema(
-                    type=types.Type.STRING
-                ),
-            ),
-            "timeline": types.Schema(
-                type=types.Type.ARRAY,
-                items=timeline_item,
-            ),
-            "ui_labels": ui_labels,
-        },
-    )
-
-    source_schema = types.Schema(
-        type=types.Type.OBJECT,
-        required=[
-            "title",
-            "url",
-            "publisher",
-            "language_label",
-        ],
-        properties={
-            "title": types.Schema(
-                type=types.Type.STRING
-            ),
-            "url": types.Schema(
-                type=types.Type.STRING
-            ),
-            "publisher": types.Schema(
-                type=types.Type.STRING
-            ),
-            "language_label": types.Schema(
-                type=types.Type.STRING
-            ),
-        },
-    )
-
-    return types.Schema(
-        type=types.Type.OBJECT,
-        required=[
-            "category",
-            "severity",
-            "confidence",
-            "country",
-            "region",
-            "native_lang_code",
-            "native_lang_label",
-            "en",
-            "native",
-            "sources",
-        ],
-        properties={
-            "category": types.Schema(
-                type=types.Type.STRING,
-                enum=list(ALLOWED_CATEGORIES),
-            ),
-            "severity": types.Schema(
-                type=types.Type.STRING,
-                enum=list(ALLOWED_SEVERITIES),
-            ),
-            "confidence": types.Schema(
-                type=types.Type.STRING,
-                enum=list(ALLOWED_CONFIDENCE),
-            ),
-            "country": types.Schema(
-                type=types.Type.STRING
-            ),
-            "region": types.Schema(
-                type=types.Type.STRING
-            ),
-            "native_lang_code": types.Schema(
-                type=types.Type.STRING
-            ),
-            "native_lang_label": types.Schema(
-                type=types.Type.STRING
-            ),
-            "en": language_section,
-            "native": native_section,
-            "sources": types.Schema(
-                type=types.Type.ARRAY,
-                items=source_schema,
-            ),
-        },
-    )
+    return data
 
 
 # ============================================================
-# GEMINI OSINT GENERATION
+# GEMINI GENERATION
 # ============================================================
 
 def generate_cbrne_payload(
@@ -690,123 +485,232 @@ def generate_cbrne_payload(
     date_range: str,
 ) -> dict[str, Any]:
 
-    if not GEMINI_API_KEY:
+    api_key = os.getenv(
+        "GEMINI_API_KEY",
+        "",
+    ).strip()
+
+    if not api_key:
         raise RuntimeError(
-            "GEMINI_API_KEY environment variable is missing."
+            "GEMINI_API_KEY is missing. "
+            "Add it to GitHub Actions Secrets."
         )
 
     if not GEMINI_MODEL:
         raise RuntimeError(
-            "GEMINI_MODEL environment variable is empty."
+            "GEMINI_MODEL is empty."
         )
 
-    logger.info(
-        "Initializing Gemini model: %s",
-        GEMINI_MODEL,
-    )
+    print("=" * 60)
+    print("CBRNE DOSSIER GENERATION")
+    print(f"Case: {case_id}")
+    print(f"Model: {GEMINI_MODEL}")
+    print("=" * 60)
 
     client = genai.Client(
-        api_key=GEMINI_API_KEY
+        api_key=api_key
     )
 
     prompt = f"""
-You are a professional open-source intelligence analyst
-specializing in CBRNE safety, public health, environmental
-monitoring, regulatory incidents and international security.
+You are an independent OSINT research analyst.
 
-REPORT PERIOD:
+MISSION:
+Prepare a factual weekly CBRNE public-safety intelligence dossier.
+
+REPORTING PERIOD:
 {date_range}
 
 CASE ID:
 {case_id}
 
-RESEARCH REQUIREMENTS:
+RESEARCH:
+Use Google Search to identify significant developments during
+the reporting period.
 
-1. Search current publicly available reporting covering
-   the specified seven-day period.
+Prioritize:
+- IAEA
+- OPCW
+- WHO
+- CDC
+- National public-health agencies
+- Environmental regulators
+- Nuclear safety regulators
+- Official government statements
+- Credible international news organizations
 
-2. Prioritize primary sources:
-   IAEA, OPCW, WHO, CDC, national regulators,
-   government agencies and recognized scientific institutions.
+SELECT ONE significant, well-documented development.
 
-3. Use reputable independent news organizations
-   for corroboration.
+IMPORTANT SAFETY RESTRICTIONS:
+This is a public safety and monitoring publication.
 
-4. Select ONE significant and well-documented CBRNE
-   development.
+Do not provide:
+- Instructions for synthesizing hazardous substances.
+- Weapon construction instructions.
+- Explosive recipes or designs.
+- Pathogen engineering instructions.
+- Operational attack guidance.
+- Evasion or sabotage instructions.
+- Tactical targeting information.
 
-5. Do not invent incidents, dates, quotations,
-   statistics, source titles or URLs.
+Focus on:
+- Public safety.
+- Incident reporting.
+- Regulatory response.
+- Environmental monitoring.
+- Public-health implications.
+- Emergency preparedness.
+- Governance.
+- Verified public information.
 
-6. Clearly distinguish confirmed facts from allegations,
-   preliminary reports and unverified claims.
+SOURCE REQUIREMENTS:
+Include only sources that you actually found during Google Search.
+Never invent URLs.
+Prefer official primary sources.
+Use full HTTPS URLs whenever possible.
 
-7. Do not provide actionable hazardous-agent synthesis,
-   weapon construction, attack procedures or operational
-   instructions.
+LANGUAGES:
+Produce two complete versions.
 
-8. Keep the assessment focused on public safety,
-   environmental impact, public health, governance,
-   regulatory response and monitoring.
+1. English:
+Clear, professional, objective English.
 
-9. Identify the main country and jurisdiction.
+2. Native:
+Use the primary reporting language of the jurisdiction
+where the reported development occurred.
 
-10. Identify the primary reporting language using
-    an ISO 639-1 language code.
+Identify:
+- Country
+- Region
+- ISO 639-1 language code
+- Native language label
 
-11. Produce TWO complete versions:
-    - English
-    - The primary reporting language of the event.
+OUTPUT:
+Return one valid JSON object only.
 
-12. Translate the native-language interface labels.
+Required structure:
 
-13. Every source must have a real URL obtained through
-    the search tool during this research.
+{{
+  "category": "Chemical",
+  "severity": "Moderate",
+  "confidence": "High",
+  "country": "Country",
+  "region": "Region",
+  "native_lang_code": "en",
+  "native_lang_label": "EN",
+  "en": {{
+    "title": "Report title",
+    "executive_summary": "Summary",
+    "technical_analysis": "Safety-focused analysis",
+    "osint_findings": [
+      "Finding 1",
+      "Finding 2"
+    ],
+    "timeline": [
+      {{
+        "date": "YYYY-MM-DD",
+        "event": "Event description"
+      }}
+    ]
+  }},
+  "native": {{
+    "title": "Localized title",
+    "executive_summary": "Localized summary",
+    "technical_analysis": "Localized analysis",
+    "osint_findings": [
+      "Localized finding"
+    ],
+    "timeline": [
+      {{
+        "date": "YYYY-MM-DD",
+        "event": "Localized event"
+      }}
+    ],
+    "ui_labels": {{
+      "current_case": "Localized label",
+      "archive": "Localized label",
+      "severity": "Localized label",
+      "location": "Localized label",
+      "source_lang": "Localized label",
+      "domain": "Localized label",
+      "primary_location": "Localized label",
+      "confidence": "Localized label",
+      "executive_summary": "Localized label",
+      "technical_analysis": "Localized label",
+      "osint_findings": "Localized label",
+      "timeline": "Localized label",
+      "sources_and_docs": "Localized label"
+    }}
+  }},
+  "sources": [
+    {{
+      "title": "Source title",
+      "url": "https://example.org/article",
+      "publisher": "Publisher",
+      "language_label": "EN"
+    }}
+  ]
+}}
 
-14. Do not manufacture citations.
+CATEGORY must be one of:
+Chemical, Biological, Radiological, Nuclear, Explosive.
 
-15. If reliable evidence is insufficient, report the
-    uncertainty rather than inventing a significant event.
+SEVERITY must be one of:
+Low, Moderate, High, Critical.
 
-Return the requested structured JSON.
+CONFIDENCE must be one of:
+Low, Moderate, High.
+
+Do not invent an incident.
+If evidence is insufficient, select a clearly documented
+public safety or regulatory development.
+
+Return JSON only.
 """
 
-    logger.info("Starting OSINT research.")
+    try:
 
-    response = client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            tools=[
-                {"google_search": {}}
-            ],
-            response_mime_type="application/json",
-            response_schema=build_response_schema(),
-            temperature=0.2,
-        ),
-    )
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                tools=[
+                    types.Tool(
+                        google_search=types.GoogleSearch()
+                    )
+                ],
+                response_mime_type="application/json",
+            ),
+        )
+
+    except Exception as exc:
+
+        raise RuntimeError(
+            f"Gemini API request failed. "
+            f"Model={GEMINI_MODEL}. "
+            f"Details: {exc}"
+        ) from exc
 
     if not response.text:
         raise RuntimeError(
-            "Gemini returned an empty response."
+            "Gemini returned no text."
         )
 
-    data = parse_json_safely(response.text)
+    data = parse_json_safely(
+        response.text
+    )
 
-    validate_dossier(data)
+    data = validate_payload(data)
 
     data["case_id"] = case_id
     data["date_range"] = date_range
 
-    logger.info(
-        "Dossier successfully generated and validated."
-    )
+    print("Gemini report generated successfully.")
 
     return data
 
 
 # ============================================================
-# HTML RENDERING
+# WEBSITE RENDERING
 # ============================================================
 
 def render_pages(
@@ -815,24 +719,24 @@ def render_pages(
 ) -> None:
 
     if not TEMPLATES_DIR.exists():
-        raise FileNotFoundError(
-            f"Templates directory missing: {TEMPLATES_DIR}"
+        raise RuntimeError(
+            "templates directory does not exist."
         )
 
-    template_path = TEMPLATES_DIR / "dossier.html"
+    template_path = (
+        TEMPLATES_DIR / "dossier.html"
+    )
 
     if not template_path.exists():
-        raise FileNotFoundError(
-            f"Missing HTML template: {template_path}"
+        raise RuntimeError(
+            "Missing templates/dossier.html"
         )
 
     env = Environment(
         loader=FileSystemLoader(
             str(TEMPLATES_DIR)
         ),
-        autoescape=select_autoescape(
-            ["html", "xml"]
-        ),
+        autoescape=True,
     )
 
     template = env.get_template(
@@ -844,7 +748,8 @@ def render_pages(
     ).lower().strip()
 
     native_label = (
-        payload.get("native_lang_label") or native_code.upper()
+        payload.get("native_lang_label")
+        or native_code.upper()
     ).strip()
 
     native_dir = (
@@ -870,20 +775,20 @@ def render_pages(
         "is_archive_index": False,
     }
 
-    # ENGLISH PAGE
+    # ENGLISH
 
-    en_data = payload["en"]
+    en = payload["en"]
 
     en_html = template.render(
         **common_ctx,
         lang_code="en",
         text_dir="ltr",
         active_variant="en",
-        title=en_data["title"],
-        executive_summary=en_data["executive_summary"],
-        technical_analysis=en_data["technical_analysis"],
-        osint_findings=en_data["osint_findings"],
-        timeline=en_data["timeline"],
+        title=en["title"],
+        executive_summary=en["executive_summary"],
+        technical_analysis=en["technical_analysis"],
+        osint_findings=en["osint_findings"],
+        timeline=en["timeline"],
         ui=EN_UI,
     )
 
@@ -892,13 +797,13 @@ def render_pages(
         encoding="utf-8",
     )
 
-    # NATIVE LANGUAGE PAGE
+    # NATIVE LANGUAGE
 
-    native_data = payload["native"]
+    native = payload["native"]
 
     native_ui = {
         **NATIVE_UI_FALLBACK,
-        **native_data.get("ui_labels", {}),
+        **native.get("ui_labels", {}),
     }
 
     native_html = template.render(
@@ -906,11 +811,11 @@ def render_pages(
         lang_code=native_code,
         text_dir=native_dir,
         active_variant="native",
-        title=native_data["title"],
-        executive_summary=native_data["executive_summary"],
-        technical_analysis=native_data["technical_analysis"],
-        osint_findings=native_data["osint_findings"],
-        timeline=native_data["timeline"],
+        title=native["title"],
+        executive_summary=native["executive_summary"],
+        technical_analysis=native["technical_analysis"],
+        osint_findings=native["osint_findings"],
+        timeline=native["timeline"],
         ui=native_ui,
     )
 
@@ -922,9 +827,9 @@ def render_pages(
     # ARCHIVE INDEX
 
     updated_manifest = [
-        entry
-        for entry in manifest
-        if entry.get("case_id") != payload["case_id"]
+        item
+        for item in manifest
+        if item.get("case_id") != payload["case_id"]
     ]
 
     archive_html = template.render(
@@ -942,78 +847,9 @@ def render_pages(
         encoding="utf-8",
     )
 
-    logger.info("HTML pages successfully generated.")
+    # MACHINE-READABLE LATEST REPORT
 
-
-# ============================================================
-# MAIN PIPELINE
-# ============================================================
-
-def main() -> None:
-
-    logger.info("=" * 60)
-    logger.info("CBRNE WEEKLY INTELLIGENCE PIPELINE")
-    logger.info("=" * 60)
-
-    now = datetime.datetime.now(
-        datetime.timezone.utc
-    )
-
-    case_id, date_range = get_week_stamp(now)
-
-    logger.info("Case ID: %s", case_id)
-    logger.info("Reporting period: %s", date_range)
-    logger.info("Model: %s", GEMINI_MODEL)
-
-    ARCHIVE_DIR.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
-    manifest = load_manifest()
-
-    # Avoid unnecessary regeneration of an existing case.
-    if INDEX_EN.exists():
-
-        current_html = INDEX_EN.read_text(
-            encoding="utf-8"
-        )
-
-        if case_id in current_html:
-
-            logger.info(
-                "This week's dossier already exists."
-            )
-
-            return
-
-    # Generate and validate before modifying published pages.
-    payload = generate_cbrne_payload(
-        case_id,
-        date_range,
-    )
-
-    # Archive previous issue.
-    manifest = archive_previous_issue(
-        manifest,
-        case_id,
-    )
-
-    # Render website.
-    render_pages(
-        payload,
-        manifest,
-    )
-
-    # Save archive manifest.
-    save_manifest(manifest)
-
-    # Save machine-readable latest report.
-    latest_path = ROOT_DIR / "latest.json"
-
-    temporary_path = latest_path.with_suffix(".tmp")
-
-    temporary_path.write_text(
+    LATEST_JSON.write_text(
         json.dumps(
             payload,
             indent=2,
@@ -1022,12 +858,313 @@ def main() -> None:
         encoding="utf-8",
     )
 
-    temporary_path.replace(latest_path)
+    print("Website pages generated successfully.")
 
-    logger.info("=" * 60)
-    logger.info("DOSSIER BUILD COMPLETED SUCCESSFULLY")
-    logger.info("Case: %s", case_id)
-    logger.info("=" * 60)
+
+# ============================================================
+# TELEGRAM PUBLISHER
+# ============================================================
+
+def telegram_request(
+    method: str,
+    data: dict[str, Any],
+) -> dict[str, Any]:
+
+    endpoint = (
+        f"https://api.telegram.org/"
+        f"bot{TELEGRAM_TOKEN}/{method}"
+    )
+
+    body = json.dumps(
+        data,
+        ensure_ascii=False,
+    ).encode("utf-8")
+
+    request = urllib.request.Request(
+        endpoint,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+
+        with urllib.request.urlopen(
+            request,
+            timeout=30,
+        ) as response:
+
+            result = json.loads(
+                response.read().decode("utf-8")
+            )
+
+    except urllib.error.HTTPError as exc:
+
+        error_body = exc.read().decode(
+            "utf-8",
+            errors="replace",
+        )
+
+        raise RuntimeError(
+            f"Telegram API error: {error_body}"
+        ) from exc
+
+    except Exception as exc:
+
+        raise RuntimeError(
+            f"Telegram connection failed: {exc}"
+        ) from exc
+
+    if not result.get("ok"):
+        raise RuntimeError(
+            f"Telegram rejected message: {result}"
+        )
+
+    return result
+
+
+def split_telegram_text(
+    text: str,
+    limit: int = 3800,
+) -> list[str]:
+
+    chunks = []
+
+    while len(text) > limit:
+
+        position = text.rfind(
+            "\n",
+            0,
+            limit,
+        )
+
+        if position < limit // 2:
+            position = limit
+
+        chunks.append(
+            text[:position]
+        )
+
+        text = text[position:].lstrip()
+
+    if text:
+        chunks.append(text)
+
+    return chunks
+
+
+def publish_telegram(
+    payload: dict[str, Any],
+) -> None:
+
+    if not PUBLISH_TELEGRAM:
+        print("Telegram publishing disabled.")
+        return
+
+    if not TELEGRAM_TOKEN:
+        raise RuntimeError(
+            "TELEGRAM_BOT_TOKEN is missing."
+        )
+
+    if not TELEGRAM_CHANNEL:
+        raise RuntimeError(
+            "TELEGRAM_CHANNEL_ID is missing."
+        )
+
+    print("Publishing dossier to Telegram...")
+
+    report_url = (
+        f"{SITE_URL}/index.html"
+    )
+
+    native_url = (
+        f"{SITE_URL}/index-native.html"
+    )
+
+    for language in ("en", "native"):
+
+        section = payload[language]
+
+        is_native = language == "native"
+
+        title = html.escape(
+            str(section["title"])
+        )
+
+        summary = html.escape(
+            str(section["executive_summary"])
+        )
+
+        analysis = html.escape(
+            str(section["technical_analysis"])
+        )
+
+        category = html.escape(
+            str(payload["category"])
+        )
+
+        severity = html.escape(
+            str(payload["severity"])
+        )
+
+        country = html.escape(
+            str(payload["country"])
+        )
+
+        region = html.escape(
+            str(payload["region"])
+        )
+
+        case_id = html.escape(
+            str(payload["case_id"])
+        )
+
+        output = [
+            f"<b>CBRNE WEEKLY OSINT DOSSIER</b>",
+            "",
+            f"<b>{title}</b>",
+            "",
+            f"<b>Case:</b> {case_id}",
+            f"<b>Domain:</b> {category}",
+            f"<b>Severity:</b> {severity}",
+            f"<b>Location:</b> {country} / {region}",
+            "",
+            "<b>EXECUTIVE SUMMARY</b>",
+            summary,
+            "",
+            "<b>TECHNICAL & SAFETY ASSESSMENT</b>",
+            analysis,
+            "",
+            "<b>KEY OSINT FINDINGS</b>",
+        ]
+
+        for finding in section["osint_findings"]:
+
+            output.append(
+                "• " + html.escape(str(finding))
+            )
+
+        output.extend([
+            "",
+            "<b>CHRONOLOGY</b>",
+        ])
+
+        for event in section["timeline"]:
+
+            date = html.escape(
+                str(event.get("date", ""))
+            )
+
+            description = html.escape(
+                str(event.get("event", ""))
+            )
+
+            output.append(
+                f"• <b>{date}</b> — {description}"
+            )
+
+        output.extend([
+            "",
+            "<b>SOURCES</b>",
+        ])
+
+        for source in payload["sources"]:
+
+            source_title = html.escape(
+                str(source["title"])
+            )
+
+            source_url = html.escape(
+                str(source["url"]),
+                quote=True,
+            )
+
+            output.append(
+                f'• <a href="{source_url}">'
+                f'{source_title}</a>'
+            )
+
+        output.extend([
+            "",
+            f'<a href="{report_url if not is_native else native_url}">'
+            "READ FULL DOSSIER</a>",
+            "",
+            "<i>Public safety and OSINT analysis only.</i>",
+        ])
+
+        message = "\n".join(output)
+
+        chunks = split_telegram_text(message)
+
+        for chunk in chunks:
+
+            telegram_request(
+                "sendMessage",
+                {
+                    "chat_id": TELEGRAM_CHANNEL,
+                    "text": chunk,
+                    "parse_mode": "HTML",
+                    "disable_web_page_preview": True,
+                },
+            )
+
+    print(
+        "English and native-language reports "
+        "published to Telegram successfully."
+    )
+
+
+# ============================================================
+# MAIN
+# ============================================================
+
+def main() -> None:
+
+    now = dt.datetime.now(
+        dt.timezone.utc
+    )
+
+    case_id, date_range = get_week_stamp(
+        now
+    )
+
+    print("=" * 60)
+    print("WEEKLY CBRNE PIPELINE")
+    print(f"Case ID: {case_id}")
+    print(f"Period: {date_range}")
+    print("=" * 60)
+
+    manifest = load_manifest()
+
+    manifest = archive_previous_issue(
+        manifest,
+        case_id,
+    )
+
+    payload = generate_cbrne_payload(
+        case_id,
+        date_range,
+    )
+
+    render_pages(
+        payload,
+        manifest,
+    )
+
+    save_manifest(
+        manifest
+    )
+
+    publish_telegram(
+        payload
+    )
+
+    print("=" * 60)
+    print("PIPELINE COMPLETED SUCCESSFULLY")
+    print(f"Website: {SITE_URL}/index.html")
+    print("=" * 60)
 
 
 if __name__ == "__main__":
@@ -1035,10 +1172,11 @@ if __name__ == "__main__":
     try:
         main()
 
-    except Exception:
+    except Exception as exc:
 
-        logger.exception(
-            "CBRNE pipeline failed."
+        print(
+            f"\nFATAL ERROR: {exc}",
+            file=sys.stderr,
         )
 
-        raise
+        sys.exit(1)

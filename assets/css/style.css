@@ -1,0 +1,1011 @@
+/* =====================================================
+   CBRNE INTELLIGENCE PLATFORM
+   Main Stylesheet
+   Version: 1.0
+===================================================== */
+
+
+/* ------------------------------
+   1. CSS VARIABLES
+------------------------------ */
+
+:root {
+
+    --bg-primary: #0b1120;
+    --bg-secondary: #111827;
+    --bg-card: #172033;
+    --bg-hover: #202c42;
+
+    --border-color: #29364d;
+
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+
+    --accent-blue: #38bdf8;
+    --accent-cyan: #22d3ee;
+    --accent-green: #22c55e;
+    --accent-yellow: #facc15;
+    --accent-orange: #fb923c;
+    --accent-red: #ef4444;
+    --accent-purple: #a78bfa;
+
+    --chemical: #22c55e;
+    --biological: #a78bfa;
+    --radiological: #facc15;
+    --nuclear: #fb923c;
+    --explosive: #ef4444;
+
+    --radius-sm: 6px;
+    --radius-md: 12px;
+    --radius-lg: 18px;
+
+    --shadow-card:
+        0 8px 24px rgba(0, 0, 0, 0.25);
+
+    --transition:
+        all 0.25s ease;
+
+}
+
+
+/* ------------------------------
+   2. GLOBAL RESET
+------------------------------ */
+
+* {
+
+    margin: 0;
+    padding: 0;
+
+    box-sizing: border-box;
+
+}
+
+html {
+
+    scroll-behavior: smooth;
+
+}
+
+body {
+
+    font-family:
+        "Inter",
+        "Segoe UI",
+        Tahoma,
+        Arial,
+        sans-serif;
+
+    background: var(--bg-primary);
+
+    color: var(--text-primary);
+
+    line-height: 1.7;
+
+    min-height: 100vh;
+
+}
+
+
+/* ------------------------------
+   3. LANGUAGE SUPPORT
+------------------------------ */
+
+body[dir="rtl"] {
+
+    direction: rtl;
+
+    text-align: right;
+
+}
+
+body[dir="ltr"] {
+
+    direction: ltr;
+
+    text-align: left;
+
+}
+
+
+/* ------------------------------
+   4. LINKS
+------------------------------ */
+
+a {
+
+    color: var(--accent-blue);
+
+    text-decoration: none;
+
+    transition: var(--transition);
+
+}
+
+a:hover {
+
+    color: var(--accent-cyan);
+
+}
+
+
+/* ------------------------------
+   5. MAIN LAYOUT
+------------------------------ */
+
+.container {
+
+    width: 100%;
+
+    max-width: 1440px;
+
+    margin: 0 auto;
+
+    padding: 24px;
+
+}
+
+.main-layout {
+
+    display: grid;
+
+    grid-template-columns:
+        260px 1fr;
+
+    gap: 24px;
+
+}
+
+
+/* ------------------------------
+   6. HEADER
+------------------------------ */
+
+.header {
+
+    display: flex;
+
+    align-items: center;
+
+    justify-content: space-between;
+
+    padding: 20px 24px;
+
+    background: var(--bg-secondary);
+
+    border-bottom:
+        1px solid var(--border-color);
+
+}
+
+.header-brand {
+
+    display: flex;
+
+    align-items: center;
+
+    gap: 14px;
+
+}
+
+.header-brand h1 {
+
+    font-size: 22px;
+
+    font-weight: 700;
+
+    letter-spacing: 0.5px;
+
+}
+
+.header-subtitle {
+
+    color: var(--text-secondary);
+
+    font-size: 12px;
+
+}
+
+.header-actions {
+
+    display: flex;
+
+    align-items: center;
+
+    gap: 12px;
+
+}
+
+
+/* ------------------------------
+   7. SIDEBAR
+------------------------------ */
+
+.sidebar {
+
+    background: var(--bg-secondary);
+
+    border: 1px solid var(--border-color);
+
+    border-radius: var(--radius-lg);
+
+    padding: 20px;
+
+    height: fit-content;
+
+}
+
+.sidebar-title {
+
+    font-size: 13px;
+
+    color: var(--text-muted);
+
+    text-transform: uppercase;
+
+    letter-spacing: 1px;
+
+    margin-bottom: 16px;
+
+}
+
+.sidebar-menu {
+
+    list-style: none;
+
+}
+
+.sidebar-menu li {
+
+    margin-bottom: 8px;
+
+}
+
+.sidebar-menu a {
+
+    display: block;
+
+    padding: 11px 14px;
+
+    border-radius: var(--radius-sm);
+
+    color: var(--text-secondary);
+
+    transition: var(--transition);
+
+}
+
+.sidebar-menu a:hover,
+.sidebar-menu a.active {
+
+    background: var(--bg-hover);
+
+    color: var(--accent-blue);
+
+}
+
+
+/* ------------------------------
+   8. MAIN CONTENT
+------------------------------ */
+
+.main-content {
+
+    min-width: 0;
+
+}
+
+.page-title {
+
+    font-size: 26px;
+
+    font-weight: 700;
+
+    margin-bottom: 8px;
+
+}
+
+.page-description {
+
+    color: var(--text-secondary);
+
+    font-size: 14px;
+
+    margin-bottom: 24px;
+
+}
+
+
+/* ------------------------------
+   9. STATISTICS CARDS
+------------------------------ */
+
+.stats-grid {
+
+    display: grid;
+
+    grid-template-columns:
+        repeat(4, minmax(0, 1fr));
+
+    gap: 18px;
+
+    margin-bottom: 28px;
+
+}
+
+.stat-card {
+
+    background: var(--bg-card);
+
+    border: 1px solid var(--border-color);
+
+    border-radius: var(--radius-md);
+
+    padding: 20px;
+
+    box-shadow: var(--shadow-card);
+
+    transition: var(--transition);
+
+}
+
+.stat-card:hover {
+
+    transform: translateY(-4px);
+
+    background: var(--bg-hover);
+
+}
+
+.stat-label {
+
+    font-size: 13px;
+
+    color: var(--text-secondary);
+
+    margin-bottom: 10px;
+
+}
+
+.stat-value {
+
+    font-size: 30px;
+
+    font-weight: 700;
+
+}
+
+.stat-change {
+
+    font-size: 12px;
+
+    margin-top: 8px;
+
+}
+
+
+/* ------------------------------
+   10. CBRNE DOMAIN CARDS
+------------------------------ */
+
+.domain-grid {
+
+    display: grid;
+
+    grid-template-columns:
+        repeat(5, minmax(0, 1fr));
+
+    gap: 14px;
+
+    margin-bottom: 28px;
+
+}
+
+.domain-card {
+
+    background: var(--bg-card);
+
+    border: 1px solid var(--border-color);
+
+    border-radius: var(--radius-md);
+
+    padding: 18px;
+
+    transition: var(--transition);
+
+}
+
+.domain-card:hover {
+
+    transform: translateY(-3px);
+
+    border-color: var(--accent-blue);
+
+}
+
+.domain-card h3 {
+
+    font-size: 15px;
+
+    margin-bottom: 8px;
+
+}
+
+.domain-card p {
+
+    font-size: 12px;
+
+    color: var(--text-secondary);
+
+}
+
+.domain-chemical {
+
+    border-top: 3px solid var(--chemical);
+
+}
+
+.domain-biological {
+
+    border-top: 3px solid var(--biological);
+
+}
+
+.domain-radiological {
+
+    border-top: 3px solid var(--radiological);
+
+}
+
+.domain-nuclear {
+
+    border-top: 3px solid var(--nuclear);
+
+}
+
+.domain-explosive {
+
+    border-top: 3px solid var(--explosive);
+
+}
+
+
+/* ------------------------------
+   11. PANELS
+------------------------------ */
+
+.panel {
+
+    background: var(--bg-card);
+
+    border: 1px solid var(--border-color);
+
+    border-radius: var(--radius-lg);
+
+    padding: 22px;
+
+    margin-bottom: 24px;
+
+}
+
+.panel-header {
+
+    display: flex;
+
+    justify-content: space-between;
+
+    align-items: center;
+
+    margin-bottom: 18px;
+
+}
+
+.panel-title {
+
+    font-size: 17px;
+
+    font-weight: 600;
+
+}
+
+
+/* ------------------------------
+   12. TABLES
+------------------------------ */
+
+.table-wrapper {
+
+    width: 100%;
+
+    overflow-x: auto;
+
+}
+
+table {
+
+    width: 100%;
+
+    border-collapse: collapse;
+
+    min-width: 600px;
+
+}
+
+thead {
+
+    background: var(--bg-secondary);
+
+}
+
+th,
+td {
+
+    padding: 13px 15px;
+
+    text-align: inherit;
+
+    border-bottom:
+        1px solid var(--border-color);
+
+    font-size: 13px;
+
+}
+
+th {
+
+    color: var(--text-secondary);
+
+    font-weight: 600;
+
+}
+
+td {
+
+    color: var(--text-primary);
+
+}
+
+tbody tr:hover {
+
+    background: var(--bg-hover);
+
+}
+
+
+/* ------------------------------
+   13. STATUS BADGES
+------------------------------ */
+
+.badge {
+
+    display: inline-block;
+
+    padding: 4px 10px;
+
+    border-radius: 20px;
+
+    font-size: 11px;
+
+    font-weight: 600;
+
+}
+
+.badge-low {
+
+    color: var(--accent-green);
+
+    background: rgba(34, 197, 94, 0.12);
+
+}
+
+.badge-moderate {
+
+    color: var(--accent-yellow);
+
+    background: rgba(250, 204, 21, 0.12);
+
+}
+
+.badge-high {
+
+    color: var(--accent-orange);
+
+    background: rgba(251, 146, 60, 0.12);
+
+}
+
+.badge-critical {
+
+    color: var(--accent-red);
+
+    background: rgba(239, 68, 68, 0.12);
+
+}
+
+
+/* ------------------------------
+   14. BUTTONS
+------------------------------ */
+
+.btn {
+
+    display: inline-flex;
+
+    justify-content: center;
+
+    align-items: center;
+
+    gap: 8px;
+
+    padding: 10px 18px;
+
+    border: none;
+
+    border-radius: var(--radius-sm);
+
+    font-size: 13px;
+
+    font-weight: 600;
+
+    cursor: pointer;
+
+    transition: var(--transition);
+
+}
+
+.btn-primary {
+
+    background: var(--accent-blue);
+
+    color: #07111f;
+
+}
+
+.btn-primary:hover {
+
+    background: var(--accent-cyan);
+
+}
+
+.btn-secondary {
+
+    background: var(--bg-hover);
+
+    color: var(--text-primary);
+
+    border: 1px solid var(--border-color);
+
+}
+
+.btn-secondary:hover {
+
+    border-color: var(--accent-blue);
+
+}
+
+
+/* ------------------------------
+   15. SEARCH INPUT
+------------------------------ */
+
+.search-input {
+
+    width: 100%;
+
+    padding: 12px 15px;
+
+    background: var(--bg-secondary);
+
+    border: 1px solid var(--border-color);
+
+    border-radius: var(--radius-sm);
+
+    color: var(--text-primary);
+
+    outline: none;
+
+}
+
+.search-input:focus {
+
+    border-color: var(--accent-blue);
+
+}
+
+
+/* ------------------------------
+   16. REPORT CONTENT
+------------------------------ */
+
+.report-card {
+
+    background: var(--bg-card);
+
+    border: 1px solid var(--border-color);
+
+    border-radius: var(--radius-md);
+
+    padding: 24px;
+
+    margin-bottom: 20px;
+
+}
+
+.report-title {
+
+    font-size: 20px;
+
+    margin-bottom: 12px;
+
+}
+
+.report-meta {
+
+    display: flex;
+
+    flex-wrap: wrap;
+
+    gap: 15px;
+
+    color: var(--text-muted);
+
+    font-size: 12px;
+
+    margin-bottom: 18px;
+
+}
+
+.report-body {
+
+    color: var(--text-secondary);
+
+    font-size: 14px;
+
+    line-height: 1.9;
+
+}
+
+.report-body h2,
+.report-body h3 {
+
+    color: var(--text-primary);
+
+    margin: 20px 0 10px;
+
+}
+
+
+/* ------------------------------
+   17. SOURCES
+------------------------------ */
+
+.source-list {
+
+    list-style: none;
+
+}
+
+.source-item {
+
+    padding: 13px;
+
+    border-bottom:
+        1px solid var(--border-color);
+
+}
+
+.source-item:last-child {
+
+    border-bottom: none;
+
+}
+
+.source-title {
+
+    font-size: 13px;
+
+    font-weight: 600;
+
+}
+
+.source-meta {
+
+    color: var(--text-muted);
+
+    font-size: 11px;
+
+    margin-top: 5px;
+
+}
+
+
+/* ------------------------------
+   18. ALERTS
+------------------------------ */
+
+.alert {
+
+    padding: 15px 18px;
+
+    border-radius: var(--radius-md);
+
+    margin-bottom: 15px;
+
+    font-size: 13px;
+
+    border: 1px solid transparent;
+
+}
+
+.alert-info {
+
+    background: rgba(56, 189, 248, 0.1);
+
+    border-color: var(--accent-blue);
+
+}
+
+.alert-warning {
+
+    background: rgba(250, 204, 21, 0.1);
+
+    border-color: var(--accent-yellow);
+
+}
+
+.alert-danger {
+
+    background: rgba(239, 68, 68, 0.1);
+
+    border-color: var(--accent-red);
+
+}
+
+
+/* ------------------------------
+   19. FOOTER
+------------------------------ */
+
+.footer {
+
+    text-align: center;
+
+    padding: 25px;
+
+    color: var(--text-muted);
+
+    font-size: 12px;
+
+    border-top:
+        1px solid var(--border-color);
+
+    margin-top: 35px;
+
+}
+
+
+/* ------------------------------
+   20. RESPONSIVE DESIGN
+------------------------------ */
+
+@media (max-width: 1100px) {
+
+    .domain-grid {
+
+        grid-template-columns:
+            repeat(3, minmax(0, 1fr));
+
+    }
+
+    .stats-grid {
+
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr));
+
+    }
+
+}
+
+@media (max-width: 768px) {
+
+    .main-layout {
+
+        grid-template-columns: 1fr;
+
+    }
+
+    .sidebar {
+
+        width: 100%;
+
+    }
+
+    .domain-grid {
+
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr));
+
+    }
+
+    .header {
+
+        flex-direction: column;
+
+        align-items: flex-start;
+
+        gap: 15px;
+
+    }
+
+    .page-title {
+
+        font-size: 21px;
+
+    }
+
+}
+
+@media (max-width: 480px) {
+
+    .container {
+
+        padding: 12px;
+
+    }
+
+    .stats-grid {
+
+        grid-template-columns: 1fr;
+
+    }
+
+    .domain-grid {
+
+        grid-template-columns: 1fr;
+
+    }
+
+    .panel {
+
+        padding: 15px;
+
+    }
+
+}
+
+
+/* ------------------------------
+   21. ACCESSIBILITY
+------------------------------ */
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+
+    outline: 2px solid var(--accent-cyan);
+
+    outline-offset: 3px;
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    *,
+    *::before,
+    *::after {
+
+        scroll-behavior: auto !important;
+
+        transition: none !important;
+
+        animation: none !important;
+
+    }
+
+}
+
+
+/* =====================================================
+   END OF STYLESHEET
+===================================================== */

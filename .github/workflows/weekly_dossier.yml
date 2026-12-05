@@ -65,15 +65,20 @@ jobs:
 
           echo "Python validation successful."
 
-      - name: Validate Secrets
+      - name: Generate CBRNE Dossier
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: openrouter/free
+          
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
 
+          SITE_URL: https://ss-shiri.github.io/CBRNE_cases/
+          PUBLISH_TELEGRAM: "true"
+          
         run: |
           set -euo pipefail
+          python scripts/build_dossier.py
 
           test -n "$OPENROUTER_API_KEY" || {
             echo "::error::OPENROUTER_API_KEY missing"

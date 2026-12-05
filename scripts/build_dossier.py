@@ -29,21 +29,26 @@ INDEX_NATIVE = ROOT / "index-native.html"
 ARCHIVE_HTML = ROOT / "archive.html"
 LATEST_JSON = ROOT / "latest.json"
 
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_URL = (
+    "https://openrouter.ai/api/v1/chat/completions"
+)
 
 OPENROUTER_API_KEY = os.getenv(
     "OPENROUTER_API_KEY", ""
 ).strip()
 
 OPENROUTER_MODEL = os.getenv(
-    "OPENROUTER_MODEL",
-    "openrouter/free"
+    "OPENROUTER_MODEL", "openrouter/free"
 ).strip()
 
 SITE_URL = os.getenv(
     "SITE_URL",
     "https://ss-shiri.github.io/CBRNE_cases/"
-).rstrip("/")
+).strip().rstrip("/")
+
+MAX_RETRIES = 4
+REQUEST_TIMEOUT = 180
+MAX_TOKENS = 12000
 
 RTL_LANGUAGES = {
     "fa", "ar", "he", "ur", "ps", "dv"
@@ -61,8 +66,9 @@ SEVERITIES = {
     "Low", "Moderate", "High", "Critical"
 }
 
-MAX_RETRIES = 4
-REQUEST_TIMEOUT = 180
+CONFIDENCE_LEVELS = {
+    "Low", "Moderate", "High"
+}
 
 
 # ============================================================
@@ -121,7 +127,11 @@ def write_json(path, data):
         exist_ok=True
     )
 
-    path.write_text(
+    temporary = path.with_suffix(
+        path.suffix + ".tmp"
+    )
+
+    temporary.write_text(
         json.dumps(
             data,
             indent=2,
@@ -130,49 +140,81 @@ def write_json(path, data):
         encoding="utf-8"
     )
 
+    temporary.replace(path)
+
+
+def atomic_write(path, content):
+
+    path.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    temporary = path.with_suffix(
+        path.suffix + ".tmp"
+    )
+
+    temporary.write_text(
+        content,
+        encoding="utf-8"
+    )
+
+    temporary.replace(path)
+
 
 # ============================================================
 # JSON RESPONSE PARSER
 # ============================================================
 
-def extract_json(text):
+def extract_json(content):
 
-    if isinstance(text, list):
+    if isinstance(content, list):
 
-        text = "".join(
-            item.get("text", "")
-            for item in text
-            if isinstance(item, dict)
-        )
+        parts = []
 
-    if not isinstance(text, str) or not text.strip():
+        for item in content:
+
+            if isinstance(item, dict):
+                if item.get("type") == "text":
+                    parts.append(
+                        item.get("text", "")
+                    )
+
+        content = "\n".join(parts)
+
+    if not isinstance(content, str):
         raise RuntimeError(
-            "OpenRouter returned an empty response."
+            "OpenRouter returned an unsupported response format."
         )
 
-    text = text.strip()
+    content = content.strip()
 
-    text = re.sub(
+    if not content:
+        raise RuntimeError(
+            "OpenRouter returned empty content."
+        )
+
+    content = re.sub(
         r"^```(?:json)?\s*",
         "",
-        text,
+        content,
         flags=re.I
     )
 
-    text = re.sub(
+    content = re.sub(
         r"\s*```$",
         "",
-        text
+        content
     )
 
     try:
-        return json.loads(text)
+        result = json.loads(content)
 
     except json.JSONDecodeError:
 
         match = re.search(
             r"\{.*\}",
-            text,
+            content,
             re.S
         )
 
@@ -181,17 +223,33 @@ def extract_json(text):
                 "OpenRouter did not return valid JSON."
             )
 
-        return json.loads(match.group())
+        try:
+            result = json.loads(match.group())
+
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                "OpenRouter returned malformed JSON."
+            ) from exc
+
+    if not isinstance(result, dict):
+        raise RuntimeError(
+            "The generated JSON must be an object."
+        )
+
+    return result
 
 
 # ============================================================
-# OPENROUTER WEB CITATIONS
+# SOURCE VALIDATION
 # ============================================================
 
 def get_grounded_sources(message):
 
     sources = []
-    annotations = message.get("annotations", []) or []
+
+    annotations = message.get(
+        "annotations", []
+    ) or []
 
     for annotation in annotations:
 
@@ -199,29 +257,39 @@ def get_grounded_sources(message):
             continue
 
         citation = annotation.get(
-            "url_citation",
-            {}
+            "url_citation"
         )
 
         if not isinstance(citation, dict):
             continue
 
-        url = citation.get("url", "").strip()
+        url = str(
+            citation.get("url", "")
+        ).strip()
 
-        title = citation.get(
-            "title",
-            "Verified search result"
+        title = str(
+            citation.get(
+                "title",
+                "Web search result"
+            )
         ).strip()
 
         if not url:
             continue
 
-        parsed = urlparse(url)
+        try:
+            parsed = urlparse(url)
+
+        except ValueError:
+            continue
 
         if parsed.scheme != "https":
             continue
 
-        if not parsed.netloc:
+        if not parsed.hostname:
+            continue
+
+        if parsed.username or parsed.password:
             continue
 
         if any(
@@ -231,9 +299,9 @@ def get_grounded_sources(message):
             continue
 
         sources.append({
-            "title": title,
+            "title": title[:300],
             "url": url,
-            "publisher": parsed.netloc,
+            "publisher": parsed.hostname,
             "language_label": "Original"
         })
 
@@ -249,32 +317,39 @@ def openrouter_request(payload):
     if not OPENROUTER_API_KEY:
         raise RuntimeError(
             "OPENROUTER_API_KEY is missing. "
-            "Add it to GitHub Repository Secrets."
+            "Configure it in GitHub Repository Secrets."
         )
 
-    body = json.dumps(payload).encode("utf-8")
-
     headers = {
-        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+        "Authorization": (
+            f"Bearer {OPENROUTER_API_KEY}"
+        ),
         "Content-Type": "application/json",
         "HTTP-Referer": SITE_URL,
         "X-Title": "CBRNE Weekly OSINT Dossier"
     }
 
-    request = urllib.request.Request(
-        OPENROUTER_URL,
-        data=body,
-        headers=headers,
-        method="POST"
-    )
+    body = json.dumps(
+        payload
+    ).encode("utf-8")
 
-    for attempt in range(1, MAX_RETRIES + 1):
+    for attempt in range(
+        1,
+        MAX_RETRIES + 1
+    ):
+
+        request = urllib.request.Request(
+            OPENROUTER_URL,
+            data=body,
+            headers=headers,
+            method="POST"
+        )
 
         try:
 
             log(
                 f"OpenRouter request "
-                f"(attempt {attempt}/{MAX_RETRIES})"
+                f"({attempt}/{MAX_RETRIES})"
             )
 
             with urllib.request.urlopen(
@@ -282,9 +357,24 @@ def openrouter_request(payload):
                 timeout=REQUEST_TIMEOUT
             ) as response:
 
-                raw = response.read().decode("utf-8")
+                raw = response.read().decode(
+                    "utf-8"
+                )
 
-                return json.loads(raw)
+                result = json.loads(raw)
+
+                if not isinstance(result, dict):
+                    raise RuntimeError(
+                        "Invalid OpenRouter API response."
+                    )
+
+                if result.get("error"):
+                    raise RuntimeError(
+                        f"OpenRouter returned an error: "
+                        f"{result['error']}"
+                    )
+
+                return result
 
         except urllib.error.HTTPError as exc:
 
@@ -293,30 +383,45 @@ def openrouter_request(payload):
                 errors="replace"
             )
 
-            log(
-                f"OpenRouter HTTP error: {exc.code}"
-            )
+            retryable = {
+                408, 425, 429,
+                500, 502, 503, 504
+            }
 
-            if exc.code in (408, 425, 429, 500, 502, 503, 504):
+            if (
+                exc.code in retryable
+                and attempt < MAX_RETRIES
+            ):
 
-                if attempt < MAX_RETRIES:
+                retry_after = exc.headers.get(
+                    "Retry-After"
+                )
 
+                try:
+                    delay = int(retry_after)
+
+                except (TypeError, ValueError):
                     delay = min(
-                        15 * (2 ** (attempt - 1)),
+                        10 * (2 ** (attempt - 1)),
                         120
                     )
 
-                    log(
-                        f"Temporary API failure. "
-                        f"Retrying in {delay} seconds."
-                    )
+                delay = max(
+                    1,
+                    min(delay, 120)
+                )
 
-                    time.sleep(delay)
-                    continue
+                log(
+                    f"HTTP {exc.code}. "
+                    f"Retrying in {delay}s."
+                )
+
+                time.sleep(delay)
+                continue
 
             raise RuntimeError(
-                f"OpenRouter API error {exc.code}: "
-                f"{error_body[:1500]}"
+                f"OpenRouter HTTP {exc.code}: "
+                f"{error_body[:2000]}"
             ) from exc
 
         except urllib.error.URLError as exc:
@@ -330,7 +435,7 @@ def openrouter_request(payload):
 
                 log(
                     f"Network error. "
-                    f"Retrying in {delay} seconds."
+                    f"Retrying in {delay}s."
                 )
 
                 time.sleep(delay)
@@ -343,11 +448,28 @@ def openrouter_request(payload):
         except TimeoutError as exc:
 
             if attempt < MAX_RETRIES:
-                time.sleep(15 * attempt)
+
+                delay = min(
+                    15 * attempt,
+                    60
+                )
+
+                log(
+                    f"Request timed out. "
+                    f"Retrying in {delay}s."
+                )
+
+                time.sleep(delay)
                 continue
 
             raise RuntimeError(
                 "OpenRouter request timed out."
+            ) from exc
+
+        except json.JSONDecodeError as exc:
+
+            raise RuntimeError(
+                "OpenRouter returned invalid HTTP JSON."
             ) from exc
 
     raise RuntimeError(
@@ -360,6 +482,11 @@ def openrouter_request(payload):
 # ============================================================
 
 def validate_payload(data, case_id, date_range):
+
+    if not isinstance(data, dict):
+        raise ValueError(
+            "Invalid dossier payload."
+        )
 
     required = [
         "category",
@@ -390,12 +517,26 @@ def validate_payload(data, case_id, date_range):
             "Invalid severity."
         )
 
-    if data["confidence"] not in {
-        "Low", "Moderate", "High"
-    }:
+    if data["confidence"] not in CONFIDENCE_LEVELS:
         raise ValueError(
             "Invalid confidence level."
         )
+
+    for field in (
+        "country",
+        "region",
+        "native_lang_label"
+    ):
+
+        if not isinstance(data[field], str):
+            raise ValueError(
+                f"Invalid {field}."
+            )
+
+        if not data[field].strip():
+            raise ValueError(
+                f"Empty {field}."
+            )
 
     for language in ("en", "native"):
 
@@ -419,44 +560,85 @@ def validate_payload(data, case_id, date_range):
                     f"Missing {language}.{field}"
                 )
 
-        if not isinstance(
-            report["osint_findings"],
-            list
+        for field in (
+            "title",
+            "executive_summary",
+            "technical_analysis"
+        ):
+
+            if not isinstance(report[field], str):
+                raise ValueError(
+                    f"Invalid {language}.{field}"
+                )
+
+            if not report[field].strip():
+                raise ValueError(
+                    f"Empty {language}.{field}"
+                )
+
+        findings = report["osint_findings"]
+
+        if (
+            not isinstance(findings, list)
+            or not findings
+            or not all(
+                isinstance(item, str) and item.strip()
+                for item in findings
+            )
         ):
             raise ValueError(
-                "Invalid OSINT findings."
+                f"Invalid {language} OSINT findings."
             )
 
-        if not isinstance(
-            report["timeline"],
-            list
-        ):
+        timeline = report["timeline"]
+
+        if not isinstance(timeline, list):
             raise ValueError(
-                "Invalid timeline."
+                f"Invalid {language} timeline."
             )
 
-        for item in report["timeline"]:
+        for item in timeline:
 
             if not isinstance(item, dict):
                 raise ValueError(
                     "Invalid timeline item."
                 )
 
-            if not item.get("date") or not item.get("event"):
+            date = str(
+                item.get("date", "")
+            ).strip()
+
+            event = str(
+                item.get("event", "")
+            ).strip()
+
+            try:
+                dt.date.fromisoformat(date)
+
+            except ValueError as exc:
                 raise ValueError(
-                    "Incomplete timeline item."
+                    f"Invalid timeline date: {date}"
+                ) from exc
+
+            if not event:
+                raise ValueError(
+                    "Timeline event cannot be empty."
                 )
 
     native_code = str(
         data["native_lang_code"]
     ).lower().strip()
 
-    if not re.fullmatch(r"[a-z]{2,3}", native_code):
+    if not re.fullmatch(
+        r"[a-z]{2,3}",
+        native_code
+    ):
         raise ValueError(
             "Invalid native language code."
         )
 
     data["native_lang_code"] = native_code
+
     data["case_id"] = case_id
     data["date_range"] = date_range
 
@@ -464,7 +646,7 @@ def validate_payload(data, case_id, date_range):
 
 
 # ============================================================
-# GENERATE CBRNE DOSSIER USING OPENROUTER
+# GENERATE DOSSIER USING OPENROUTER
 # ============================================================
 
 def generate_payload(case_id, date_range):
@@ -475,11 +657,12 @@ def generate_payload(case_id, date_range):
         )
 
     log(
-        f"Using OpenRouter model: {OPENROUTER_MODEL}"
+        f"Provider: OpenRouter | Model: {OPENROUTER_MODEL}"
     )
 
     prompt = f"""
-You are an evidence-focused CBRNE public safety OSINT analyst.
+You are an evidence-focused CBRNE public safety
+and public-information OSINT analyst.
 
 REPORTING PERIOD:
 {date_range}
@@ -487,47 +670,62 @@ REPORTING PERIOD:
 CASE ID:
 {case_id}
 
-RESEARCH REQUIREMENTS:
+RESEARCH OBJECTIVE:
 
-Research recent publicly documented developments
-within the reporting period.
+Identify one significant, publicly documented
+development during the reporting period.
 
-Focus exclusively on:
+Permitted subjects:
 
 - Publicly reported CBRNE incidents.
 - Environmental and public-health alerts.
 - Regulatory and institutional developments.
-- Emergency response and safety measures.
+- Emergency response and public safety measures.
 - Nuclear and radiological safety monitoring.
 - Chemical and biological safety governance.
-- Explosive incident reporting at a non-operational level.
+- Non-operational reporting on explosive incidents.
 
 SAFETY RESTRICTIONS:
 
-Never provide:
+Keep all reporting at a public-safety,
+institutional and non-operational level.
 
-- Weapon construction instructions.
-- Chemical or biological synthesis procedures.
-- Hazardous material recipes or quantities.
-- Operational attack methods.
-- Tactical deployment or evasion instructions.
-- Technical details that facilitate harmful activity.
+Do not provide:
 
-SELECT ONE SIGNIFICANT DEVELOPMENT.
+- Construction or synthesis instructions.
+- Recipes, quantities or procedures involving
+  hazardous substances.
+- Weaponization instructions.
+- Attack planning or operational methods.
+- Tactical deployment or evasion information.
+- Details that facilitate harmful activities.
 
-If no sufficiently documented event exists,
-state this honestly.
+EVIDENCE REQUIREMENTS:
 
-Never invent:
+Use the OpenRouter web search tool.
 
-- Incidents.
-- Quotations.
+Prioritize:
+- Government agencies.
+- International organizations.
+- Scientific institutions.
+- Established news organizations.
+- Official emergency and regulatory authorities.
+
+Do not invent:
+- Events.
 - Dates.
 - Statistics.
+- Quotations.
 - Sources.
-- Official statements.
+- Institutional statements.
 
-LANGUAGE REQUIREMENTS:
+Distinguish confirmed facts from preliminary reports.
+
+If no sufficiently documented development exists,
+report the absence of a verified event honestly.
+Do not manufacture an incident to fill the report.
+
+LANGUAGE:
 
 Produce two complete reports:
 
@@ -535,17 +733,16 @@ Produce two complete reports:
 2. The primary reporting language of the
    jurisdiction involved.
 
-The native report must contain localized UI labels.
+For an international development without a single
+jurisdiction, use Persian (fa) as the native language.
 
-SOURCE REQUIREMENTS:
+The native report must include localized UI labels.
 
-Use web search to research the event.
+JSON REQUIREMENTS:
 
-Cite factual claims with verifiable sources.
+Return ONLY one valid JSON object.
 
-Return ONLY valid JSON.
-
-REQUIRED JSON STRUCTURE:
+Use this exact structure:
 
 {{
   "category": "Chemical",
@@ -553,8 +750,8 @@ REQUIRED JSON STRUCTURE:
   "confidence": "High",
   "country": "Country",
   "region": "Region",
-  "native_lang_code": "en",
-  "native_lang_label": "EN",
+  "native_lang_code": "fa",
+  "native_lang_label": "فارسی",
 
   "en": {{
     "title": "Report title",
@@ -595,12 +792,11 @@ REQUIRED JSON STRUCTURE:
   }}
 }}
 
-Use concise, neutral and objective language.
+Do not include Markdown fences.
 
-The report must distinguish confirmed facts
-from preliminary or unverified reporting.
+Keep language concise, neutral and objective.
 
-Do not present speculation as established fact.
+Never present speculation as established fact.
 """
 
     payload = {
@@ -611,8 +807,9 @@ Do not present speculation as established fact.
                 "role": "system",
                 "content": (
                     "You are a professional public-safety "
-                    "OSINT analyst. Follow the requested "
-                    "JSON structure and safety restrictions."
+                    "OSINT analyst. Follow the exact JSON "
+                    "structure and safety restrictions. "
+                    "Use web search before making factual claims."
                 )
             },
             {
@@ -623,7 +820,7 @@ Do not present speculation as established fact.
 
         "temperature": 0.2,
 
-        "max_tokens": 12000,
+        "max_tokens": MAX_TOKENS,
 
         "response_format": {
             "type": "json_object"
@@ -631,14 +828,7 @@ Do not present speculation as established fact.
 
         "tools": [
             {
-                "type": "openrouter:web_search",
-                "parameters": {
-                    "engine": "exa",
-                    "max_results": 8,
-                    "max_total_results": 20,
-                    "search_context_size": "high",
-                    "max_uses": 5
-                }
+                "type": "openrouter:web_search"
             }
         ]
     }
@@ -652,14 +842,22 @@ Do not present speculation as established fact.
             "OpenRouter returned no choices."
         )
 
-    message = choices[0].get("message", {})
+    message = choices[0].get(
+        "message", {}
+    )
+
+    if not isinstance(message, dict):
+        raise RuntimeError(
+            "Invalid OpenRouter message."
+        )
+
+    if choices[0].get("finish_reason") == "length":
+        raise RuntimeError(
+            "Response was truncated. Increase MAX_TOKENS "
+            "or reduce report length."
+        )
 
     content = message.get("content")
-
-    if not content:
-        raise RuntimeError(
-            "OpenRouter returned empty content."
-        )
 
     data = extract_json(content)
 
@@ -668,14 +866,15 @@ Do not present speculation as established fact.
     if not sources:
 
         raise RuntimeError(
-            "No verified web-search citations were returned. "
-            "Refusing to publish an unverified report."
+            "No URL citations were returned in the "
+            "OpenRouter response annotations. "
+            "Refusing to publish an unverified dossier."
         )
 
     data["sources"] = sources
 
     log(
-        f"Verified web citations: {len(sources)}"
+        f"Retrieved citations: {len(sources)}"
     )
 
     return validate_payload(
@@ -686,7 +885,7 @@ Do not present speculation as established fact.
 
 
 # ============================================================
-# ARCHIVE PREVIOUS ISSUE
+# ARCHIVE MANAGEMENT
 # ============================================================
 
 def archive_previous_issue():
@@ -696,10 +895,21 @@ def archive_previous_issue():
         {}
     )
 
+    if not isinstance(old, dict):
+        return
+
     old_case = old.get("case_id")
 
     if not old_case:
         return
+
+    if not re.fullmatch(
+        r"CASE-\d{4}-W\d{2}",
+        str(old_case)
+    ):
+        raise ValueError(
+            "Invalid previous case ID."
+        )
 
     ARCHIVE.mkdir(
         parents=True,
@@ -718,7 +928,6 @@ def archive_previous_issue():
             )
 
             if not target.exists():
-
                 shutil.copy2(
                     source,
                     target
@@ -733,32 +942,30 @@ def archive_previous_issue():
         manifest = []
 
     if not any(
-        item.get("case_id") == old_case
+        isinstance(item, dict)
+        and item.get("case_id") == old_case
         for item in manifest
     ):
+
+        old_en = old.get("en", {})
 
         manifest.insert(
             0,
             {
                 "case_id": old_case,
                 "date_range": old.get(
-                    "date_range",
-                    ""
+                    "date_range", ""
                 ),
                 "category": old.get(
-                    "category",
-                    "CBRNE"
+                    "category", "CBRNE"
                 ),
                 "country": old.get(
-                    "country",
-                    ""
+                    "country", ""
                 ),
-                "title_en": old.get(
-                    "en",
-                    {}
-                ).get(
-                    "title",
-                    ""
+                "title_en": (
+                    old_en.get("title", "Untitled")
+                    if isinstance(old_en, dict)
+                    else "Untitled"
                 ),
                 "en_file": (
                     f"{old_case.lower()}-en.html"
@@ -812,7 +1019,8 @@ def render_report(data, language):
 
     def esc(value):
         return html.escape(
-            str(value or "")
+            str(value or ""),
+            quote=True
         )
 
     findings = "".join(
@@ -821,33 +1029,61 @@ def render_report(data, language):
     )
 
     timeline = "".join(
-        "<li>"
-        f"<strong>{esc(item.get('date'))}</strong>"
-        f" — {esc(item.get('event'))}"
-        "</li>"
+        (
+            "<li>"
+            f"<strong>{esc(item['date'])}</strong>"
+            f" — {esc(item['event'])}"
+            "</li>"
+        )
         for item in report["timeline"]
     )
 
-    sources = "".join(
-        (
+    sources = ""
+
+    for source in data["sources"]:
+
+        parsed = urlparse(source["url"])
+
+        if parsed.scheme != "https":
+            continue
+
+        if not parsed.hostname:
+            continue
+
+        sources += (
             '<li><a href="'
             + esc(source["url"])
-            + '" target="_blank" rel="noopener noreferrer">'
+            + '" target="_blank" '
+            'rel="noopener noreferrer">'
             + esc(source["title"])
             + "</a> — "
             + esc(source["publisher"])
             + "</li>"
         )
-        for source in data["sources"]
-    )
+
+    language_links = """
+    <nav>
+      <a href="index.html">English</a>
+      <a href="index-native.html">Native</a>
+      <a href="archive.html">Archive</a>
+    </nav>
+    """
 
     return f"""<!DOCTYPE html>
 <html lang="{esc(lang)}" dir="{direction}">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="{esc(report['executive_summary'][:150])}">
-<title>{esc(data['case_id'])} — {esc(report['title'])}</title>
+<meta name="viewport"
+content="width=device-width, initial-scale=1">
+
+<meta name="description"
+content="{esc(report['executive_summary'][:150])}">
+
+<meta name="robots" content="index,follow">
+
+<title>
+{esc(data['case_id'])} — {esc(report['title'])}
+</title>
 
 <style>
 :root {{
@@ -926,17 +1162,23 @@ text-align:center;
 li {{
 margin-bottom:8px;
 }}
+
+@media(max-width:600px) {{
+main {{
+padding:15px 12px 40px;
+}}
+
+header,section {{
+padding:17px;
+}}
+}}
 </style>
 </head>
 
 <body>
 <main>
 
-<nav>
-<a href="index.html">English</a>
-<a href="index-native.html">Native</a>
-<a href="archive.html">Archive</a>
-</nav>
+{language_links}
 
 <header>
 
@@ -1009,21 +1251,42 @@ def render_archive(manifest):
 
     for entry in manifest:
 
+        if not isinstance(entry, dict):
+            continue
+
+        case_id = str(
+            entry.get("case_id", "")
+        )
+
+        if not re.fullmatch(
+            r"CASE-\d{4}-W\d{2}",
+            case_id
+        ):
+            continue
+
+        filename = str(
+            entry.get("en_file", "")
+        )
+
+        expected_filename = (
+            f"{case_id.lower()}-en.html"
+        )
+
+        if filename != expected_filename:
+            continue
+
         title = html.escape(
-            str(entry.get("title_en", "Untitled"))
-        )
-
-        case = html.escape(
-            str(entry.get("case_id", ""))
-        )
-
-        filename = html.escape(
-            str(entry.get("en_file", ""))
+            str(
+                entry.get(
+                    "title_en",
+                    "Untitled"
+                )
+            )
         )
 
         items.append(
             f'<li><a href="archive/{filename}">'
-            f'{case} — {title}</a></li>'
+            f'{html.escape(case_id)} — {title}</a></li>'
         )
 
     content = "".join(items) or (
@@ -1034,7 +1297,11 @@ def render_archive(manifest):
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport"
+content="width=device-width,initial-scale=1">
+
+<meta name="robots" content="index,follow">
+
 <title>CBRNE Weekly Archive</title>
 
 <style>
@@ -1070,7 +1337,7 @@ margin-bottom:12px;
 
 
 # ============================================================
-# MAIN
+# MAIN PIPELINE
 # ============================================================
 
 def main():
@@ -1082,8 +1349,14 @@ def main():
             "OPENROUTER_API_KEY is missing."
         )
 
+    if not OPENROUTER_MODEL:
+        raise RuntimeError(
+            "OPENROUTER_MODEL is missing."
+        )
+
     log(
-        f"Provider: OpenRouter | Model: {OPENROUTER_MODEL}"
+        f"Provider: OpenRouter | "
+        f"Model: {OPENROUTER_MODEL}"
     )
 
     ARCHIVE.mkdir(
@@ -1092,7 +1365,10 @@ def main():
     )
 
     if not MANIFEST.exists():
-        write_json(MANIFEST, [])
+        write_json(
+            MANIFEST,
+            []
+        )
 
     now = utc_now()
 
@@ -1104,6 +1380,9 @@ def main():
         LATEST_JSON,
         {}
     )
+
+    if not isinstance(old, dict):
+        old = {}
 
     if old.get("case_id") == case_id:
 
@@ -1119,21 +1398,38 @@ def main():
 
             return
 
+    # Generate and validate everything before
+    # modifying the existing published report.
+
     payload = generate_payload(
         case_id,
         date_range
     )
 
-    archive_previous_issue()
-
-    INDEX_EN.write_text(
-        render_report(payload, "en"),
-        encoding="utf-8"
+    english_html = render_report(
+        payload,
+        "en"
     )
 
-    INDEX_NATIVE.write_text(
-        render_report(payload, "native"),
-        encoding="utf-8"
+    native_html = render_report(
+        payload,
+        "native"
+    )
+
+    # Preserve the previous issue.
+
+    archive_previous_issue()
+
+    # Publish new report files atomically.
+
+    atomic_write(
+        INDEX_EN,
+        english_html
+    )
+
+    atomic_write(
+        INDEX_NATIVE,
+        native_html
     )
 
     write_json(
@@ -1146,9 +1442,12 @@ def main():
         []
     )
 
-    ARCHIVE_HTML.write_text(
-        render_archive(manifest),
-        encoding="utf-8"
+    if not isinstance(manifest, list):
+        manifest = []
+
+    atomic_write(
+        ARCHIVE_HTML,
+        render_archive(manifest)
     )
 
     log("Report generated successfully.")
@@ -1158,7 +1457,13 @@ def main():
     log(f"Archive: {ARCHIVE_HTML}")
     log(f"JSON: {LATEST_JSON}")
 
-    log("CBRNE pipeline completed successfully.")
+    log(
+        f"Sources: {len(payload['sources'])}"
+    )
+
+    log(
+        "CBRNE pipeline completed successfully."
+    )
 
 
 # ============================================================
@@ -1168,6 +1473,7 @@ def main():
 if __name__ == "__main__":
 
     try:
+
         main()
 
     except KeyboardInterrupt:

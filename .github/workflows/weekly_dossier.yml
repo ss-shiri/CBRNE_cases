@@ -1,198 +1,64 @@
-name: Weekly CBRNE Intelligence Pipeline
+name: Weekly CBRNE Intelligence Dossier
 
 on:
   schedule:
-    - cron: "0 7 * * 1"
+    - cron: "0 6 * * 1"
+
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: cbrne-weekly-pipeline
+  group: weekly-dossier
   cancel-in-progress: false
 
 jobs:
-  generate-and-publish:
-    name: Generate and Publish CBRNE Dossier
+  generate-dossier:
+
     runs-on: ubuntu-latest
+
     timeout-minutes: 30
 
-    env:
-      PYTHONUNBUFFERED: "1"
-      PYTHONDONTWRITEBYTECODE: "1"
-
     steps:
+
       - name: Checkout Repository
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
+        uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-
-      - name: Validate Required Files
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f requirements.txt
-          test -f scripts/build_dossier.py
-          test -f scripts/generate_content.py
-          test -f scripts/utils.py
-          test -f scripts/validate_dossier.py
-          test -f scripts/publish_telegram.py
-          echo "Required files are present."
+          python-version: "3.11"
+          cache: "pip"
 
       - name: Install Dependencies
-        shell: bash
         run: |
-          set -euo pipefail
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
 
-      - name: Validate Python
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m compileall -q scripts
-          echo "Python syntax validation passed."
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          fi
 
-      - name: Validate OpenRouter Secret
+      - name: Validate Environment
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        shell: bash
         run: |
-          set -euo pipefail
-          if [[ -z "${OPENROUTER_API_KEY:-}" ]]; then
-            echo "::error::OPENROUTER_API_KEY is missing from Actions secrets."
+          if [ -z "$OPENROUTER_API_KEY" ]; then
+            echo "Missing OPENROUTER_API_KEY secret."
             exit 1
           fi
-          echo "OpenRouter secret is available."
 
-      - name: Generate CBRNE Dossier
+      - name: Generate Weekly Dossier
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || 'openrouter/free' }}
-          SITE_URL: https://ss-shiri.github.io/CBRNE_cases
-        shell: bash
         run: |
-          set -euo pipefail
-          python scripts/build_dossier.py
+          python -m scripts.weekly_dossier
 
-      - name: Validate Generated Files
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          for file in index.html index-native.html archive.html latest.json; do
-            if [[ ! -s "$file" ]]; then
-              echo "::error::Missing or empty generated file: $file"
-              exit 1
-            fi
-            echo "VALID: $file"
-          done
-
-          python - <<'PY'
-          import json
-          from pathlib import Path
-
-          data = json.loads(
-              Path("latest.json").read_text(encoding="utf-8")
-          )
-
-          for key in ("case_id", "date_range", "sources", "en", "native"):
-              if key not in data:
-                  raise SystemExit(f"latest.json is missing {key!r}")
-
-          if not isinstance(data["sources"], list) or len(data["sources"]) < 2:
-              raise SystemExit("latest.json must contain at least two sources")
-
-          for language in ("en", "native"):
-              report = data[language]
-              if not isinstance(report, dict) or not report.get("title"):
-                  raise SystemExit(f"Missing title in {language} report")
-
-          print("Generated dossier validation passed.")
-          PY
-
-      - name: Commit and Push Website
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add index.html index-native.html archive.html latest.json archive/
-
-          if git diff --cached --quiet; then
-            echo "No website changes to commit."
-          else
-            git commit -m "chore: publish weekly CBRNE dossier"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-          fi
-
-      - name: Publish to Telegram (Optional)
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-          SITE_URL: https://ss-shiri.github.io/CBRNE_cases
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          if [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_CHANNEL_ID:-}" ]]; then
-            echo "Telegram secrets are not configured; skipping Telegram publication."
-            exit 0
-          fi
-
-          python scripts/publish_telegram.py
-
-      - name: Save Telegram Publication State
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          if [[ ! -f .telegram-published.json ]]; then
-            echo "No Telegram state file to save."
-            exit 0
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add -f .telegram-published.json
-
-          if git diff --cached --quiet; then
-            echo "No Telegram state changes."
-          else
-            git commit -m "chore: record Telegram publication state"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-          fi
-
-      - name: Success Summary
+      - name: Upload Generated Reports
         if: success()
-        shell: bash
-        run: |
-          {
-            echo "# CBRNE Pipeline"
-            echo
-            echo "Status: SUCCESS"
-            echo "AI Provider: OpenRouter"
-            echo "Model: ${OPENROUTER_MODEL:-openrouter/free}"
-            echo "Website: https://ss-shiri.github.io/CBRNE_cases/"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Failure Summary
-        if: failure()
-        shell: bash
-        run: |
-          {
-            echo "# CBRNE Pipeline FAILED"
-            echo
-            echo "Open the run logs and inspect the first failed step."
-            echo "Check the OpenRouter secret, model availability, and API error details."
-          } >> "$GITHUB_STEP_SUMMARY"
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-cbrne-dossier
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 30

@@ -1,33 +1,41 @@
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+
+from typing import Any
+from urllib.parse import urlparse
+
 def generate_cbrne_payload(
     case_id: str,
     date_range: str
 ) -> dict[str, Any]:
-
-    api_key = os.getenv("OPENROUTER_API_KEY")
-
+    api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError(
-            "OPENROUTER_API_KEY is missing."
+            "OPENROUTER_API_KEY is missing. "
+            "Add it to GitHub Actions secrets."
         )
 
     model = os.getenv(
         "OPENROUTER_MODEL",
         "openrouter/free"
-    )
+    ).strip()
+    if not model:
+        raise RuntimeError("OPENROUTER_MODEL is missing.")
+
+    site_url = os.getenv(
+        "SITE_URL",
+        "https://ss-shiri.github.io/CBRNE_cases/"
+    ).strip().rstrip("/")
 
     print(f"[CBRNE] Using OpenRouter model: {model}")
 
     prompt = f"""
-You are a professional OSINT analyst specializing in:
-
-Chemical safety
-Biological safety
-Radiological safety
-Nuclear safety
-Explosive incident prevention
-Public health
-Environmental monitoring
-International security and governance.
+You are an evidence-focused OSINT analyst specializing in
+CBRNE public safety, environmental monitoring, public health,
+and institutional response.
 
 REPORTING PERIOD:
 {date_range}
@@ -35,42 +43,35 @@ REPORTING PERIOD:
 CASE ID:
 {case_id}
 
-TASK:
+RESEARCH TASK:
+Use web search to identify one significant, publicly documented
+CBRNE-related development during the reporting period.
 
-1. Use web search to identify significant CBRNE-related
-developments during the reporting period.
+Prioritize official and reliable sources, including government
+agencies, international organizations, regulators, scientific
+institutions, and reputable news organizations.
 
-2. Prioritize official and reliable sources:
-IAEA, WHO, OPCW, CDC, national regulators,
-government agencies, and reputable news organizations.
+Keep the report strictly focused on public safety, incident
+reporting, environmental consequences, public health, monitoring,
+regulatory response, governance, and non-operational OSINT analysis.
 
-3. Select ONE significant development.
+Do not provide weapon construction details, hazardous-material
+synthesis, operational attack methods, tactical deployment,
+evasion guidance, or actionable harmful procedures.
 
-4. Focus exclusively on:
-- Public safety
-- Incident reporting
-- Environmental consequences
-- Regulatory response
-- Public health
-- Monitoring
-- Governance
-- OSINT assessment
+Never invent events, sources, URLs, dates, quotations, statistics,
+or institutional statements. If the evidence is insufficient,
+state that limitation honestly. Do not fabricate an incident.
 
-5. Never provide operational instructions,
-weapon construction details, hazardous synthesis,
-or actionable harmful procedures.
+Write complete reports in:
+1. English.
+2. The primary reporting language of the jurisdiction involved.
+For an international development without a single jurisdiction,
+use Persian (fa) for the native report.
 
-6. Never invent sources, URLs, dates, or quotations.
-Use only sources actually found through web search.
-If verification is insufficient, disclose that limitation.
-
-7. Produce the report in two languages:
-English and the primary reporting language
-of the jurisdiction involved.
-
-8. Return ONLY valid JSON.
-
-REQUIRED JSON STRUCTURE:
+Return only one valid JSON object, without Markdown fences.
+Use this structure. The application will replace the sources array
+with URLs returned as search citations by the API.
 
 {{
   "category": "Chemical",
@@ -78,32 +79,25 @@ REQUIRED JSON STRUCTURE:
   "confidence": "Moderate",
   "country": "Country",
   "region": "Region",
-  "native_lang_code": "en",
-  "native_lang_label": "EN",
-
+  "native_lang_code": "fa",
+  "native_lang_label": "فارسی",
   "en": {{
     "title": "Report title",
     "executive_summary": "Summary",
     "technical_analysis": "Safety-focused analysis",
-    "osint_findings": [
-      "Finding 1",
-      "Finding 2"
-    ],
+    "osint_findings": ["Finding 1"],
     "timeline": [
       {{
         "date": "YYYY-MM-DD",
-        "event": "Event description"
+        "event": "Documented event"
       }}
     ]
   }},
-
   "native": {{
     "title": "Localized title",
     "executive_summary": "Localized summary",
     "technical_analysis": "Localized analysis",
-    "osint_findings": [
-      "Finding 1"
-    ],
+    "osint_findings": ["Localized finding"],
     "timeline": [
       {{
         "date": "YYYY-MM-DD",
@@ -111,55 +105,40 @@ REQUIRED JSON STRUCTURE:
       }}
     ],
     "ui_labels": {{
-      "current_case": "Localized",
-      "archive": "Localized",
-      "severity": "Localized",
-      "location": "Localized",
-      "source_lang": "Localized",
-      "domain": "Localized",
-      "primary_location": "Localized",
-      "confidence": "Localized",
-      "executive_summary": "Localized",
-      "technical_analysis": "Localized",
-      "osint_findings": "Localized",
-      "timeline": "Localized",
-      "sources_and_docs": "Localized"
+      "current_case": "Localized label",
+      "archive": "Localized label",
+      "severity": "Localized label",
+      "location": "Localized label",
+      "source_lang": "Localized label",
+      "domain": "Localized label",
+      "primary_location": "Localized label",
+      "confidence": "Localized label",
+      "executive_summary": "Localized label",
+      "technical_analysis": "Localized label",
+      "osint_findings": "Localized label",
+      "timeline": "Localized label",
+      "sources_and_docs": "Localized label"
     }}
   }},
-
-  "sources": [
-    {{
-      "title": "Source title",
-      "url": "https://example.com/article",
-      "publisher": "Publisher",
-      "language_label": "EN"
-    }}
-  ]
+  "sources": []
 }}
 
-CATEGORY must be one of:
-Chemical, Biological, Radiological, Nuclear, Explosive.
+Allowed category values: Chemical, Biological, Radiological,
+Nuclear, Explosive.
 
-SEVERITY must be one of:
-Low, Moderate, High, Critical.
-
-CONFIDENCE must be one of:
-Low, Moderate, High.
-
-If no reliable development can be verified,
-do not fabricate an incident or sources.
+Allowed severity and confidence values: Low, Moderate, High,
+Critical for severity; Low, Moderate, High for confidence.
 """
 
     request_data = {
         "model": model,
-
         "messages": [
             {
                 "role": "system",
                 "content": (
-                    "You are a careful professional OSINT "
-                    "analyst. Follow the requested JSON structure. "
-                    "Never fabricate evidence or sources."
+                    "You are a careful professional OSINT analyst. "
+                    "Follow the requested JSON schema, use web search, "
+                    "and never fabricate evidence or sources."
                 )
             },
             {
@@ -167,60 +146,42 @@ do not fabricate an incident or sources.
                 "content": prompt
             }
         ],
-
         "tools": [
             {
-                "type": "openrouter:web_search",
-                "parameters": {
-                    "max_results": 5,
-                    "max_total_results": 12
-                }
+                "type": "openrouter:web_search"
             }
         ],
-
         "response_format": {
             "type": "json_object"
         },
-
         "temperature": 0.2,
-
         "max_tokens": 8000
     }
 
-    request = urllib.request.Request(
-        "https://openrouter.ai/api/v1/chat/completions",
-
-        data=json.dumps(request_data).encode("utf-8"),
-
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": os.getenv(
-                "SITE_URL",
-                "https://ss-shiri.github.io/CBRNE_cases/"
-            ),
-            "X-Title": "CBRNE Weekly OSINT Dossier"
-        },
-
-        method="POST"
-    )
-
+    request_body = json.dumps(request_data).encode("utf-8")
+    endpoint = "https://openrouter.ai/api/v1/chat/completions"
     response_data = None
 
-    for attempt in range(3):
+    for attempt in range(1, 4):
+        request = urllib.request.Request(
+            endpoint,
+            data=request_body,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": site_url,
+                "X-Title": "CBRNE Weekly OSINT Dossier"
+            },
+            method="POST"
+        )
 
         try:
-
-            print(
-                f"[CBRNE] OpenRouter request "
-                f"{attempt + 1}/3"
-            )
+            print(f"[CBRNE] OpenRouter request {attempt}/3")
 
             with urllib.request.urlopen(
                 request,
                 timeout=240
             ) as response:
-
                 response_data = json.loads(
                     response.read().decode("utf-8")
                 )
@@ -228,78 +189,93 @@ do not fabricate an incident or sources.
             break
 
         except urllib.error.HTTPError as error:
-
             error_body = error.read().decode(
                 "utf-8",
                 errors="replace"
             )
 
-            if error.code == 429 or error.code >= 500:
-
-                if attempt < 2:
-
-                    wait_seconds = 15 * (attempt + 1)
-
-                    print(
-                        f"[CBRNE] HTTP {error.code}. "
-                        f"Retrying in {wait_seconds}s."
-                    )
-
-                    time.sleep(wait_seconds)
-                    continue
+            retryable = error.code == 429 or error.code >= 500
+            if retryable and attempt < 3:
+                wait_seconds = 15 * attempt
+                print(
+                    f"[CBRNE] HTTP {error.code}; "
+                    f"retrying in {wait_seconds}s."
+                )
+                time.sleep(wait_seconds)
+                continue
 
             raise RuntimeError(
                 f"OpenRouter HTTP {error.code}: "
                 f"{error_body[:3000]}"
-            )
+            ) from error
 
-        except urllib.error.URLError as error:
-
-            if attempt < 2:
-
-                time.sleep(10)
+        except (urllib.error.URLError, TimeoutError) as error:
+            if attempt < 3:
+                wait_seconds = 10 * attempt
+                print(
+                    f"[CBRNE] Network/timeout error; "
+                    f"retrying in {wait_seconds}s."
+                )
+                time.sleep(wait_seconds)
                 continue
 
             raise RuntimeError(
                 f"OpenRouter connection failed: {error}"
-            )
+            ) from error
 
-    if not response_data:
+        except json.JSONDecodeError as error:
+            raise RuntimeError(
+                "OpenRouter returned invalid response JSON."
+            ) from error
 
+    if not isinstance(response_data, dict):
+        raise RuntimeError("OpenRouter returned no valid response.")
+
+    if response_data.get("error"):
         raise RuntimeError(
-            "OpenRouter returned no response."
+            f"OpenRouter returned an error: "
+            f"{response_data['error']}"
         )
 
-    try:
-
-        content = (
-            response_data["choices"][0]
-            ["message"]["content"]
-        )
-
-    except (KeyError, IndexError, TypeError):
-
+    choices = response_data.get("choices")
+    if not isinstance(choices, list) or not choices:
         raise RuntimeError(
-            "Invalid OpenRouter response structure."
+            "OpenRouter response contains no choices."
         )
 
+    choice = choices[0]
+    if not isinstance(choice, dict):
+        raise RuntimeError("Invalid OpenRouter choice structure.")
+
+    if choice.get("finish_reason") == "length":
+        raise RuntimeError(
+            "OpenRouter response was truncated. "
+            "Increase max_tokens or reduce the report length."
+        )
+
+    message = choice.get("message")
+    if not isinstance(message, dict):
+        raise RuntimeError(
+            "OpenRouter response contains no valid message."
+        )
+
+    content = message.get("content")
     if isinstance(content, list):
-
         content = "".join(
             item.get("text", "")
             for item in content
             if isinstance(item, dict)
+            and isinstance(item.get("text"), str)
         )
 
-    if not content:
-
-        raise RuntimeError(
-            "OpenRouter returned empty content."
-        )
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError("OpenRouter returned empty content.")
 
     data = parse_json_safely(content)
+    if not isinstance(data, dict):
+        raise RuntimeError("The generated report must be a JSON object.")
 
-    required_fields = [
+    required_fields = (
         "category",
         "severity",
         "confidence",
@@ -308,17 +284,11 @@ do not fabricate an incident or sources.
         "native_lang_code",
         "native_lang_label",
         "en",
-        "native",
-        "sources"
-    ]
-
+        "native"
+    )
     for field in required_fields:
-
         if field not in data:
-
-            raise RuntimeError(
-                f"Missing required field: {field}"
-            )
+            raise RuntimeError(f"Missing required field: {field}")
 
     allowed_categories = {
         "Chemical",
@@ -327,14 +297,12 @@ do not fabricate an incident or sources.
         "Nuclear",
         "Explosive"
     }
-
     allowed_severities = {
         "Low",
         "Moderate",
         "High",
         "Critical"
     }
-
     allowed_confidences = {
         "Low",
         "Moderate",
@@ -343,16 +311,19 @@ do not fabricate an incident or sources.
 
     if data["category"] not in allowed_categories:
         raise RuntimeError("Invalid CBRNE category.")
-
     if data["severity"] not in allowed_severities:
         raise RuntimeError("Invalid severity.")
-
     if data["confidence"] not in allowed_confidences:
         raise RuntimeError("Invalid confidence.")
 
-    for language in ("en", "native"):
+    for field in ("country", "region", "native_lang_label"):
+        if not isinstance(data[field], str) or not data[field].strip():
+            raise RuntimeError(f"Invalid or empty field: {field}")
 
+    for language in ("en", "native"):
         section = data[language]
+        if not isinstance(section, dict):
+            raise RuntimeError(f"Invalid {language} report.")
 
         for field in (
             "title",
@@ -361,45 +332,97 @@ do not fabricate an incident or sources.
             "osint_findings",
             "timeline"
         ):
-
             if field not in section:
                 raise RuntimeError(
-                    f"Missing {language}.{field}"
+                    f"Missing required field: {language}.{field}"
                 )
 
-    if not isinstance(data["sources"], list):
-        raise RuntimeError("Sources must be a list.")
-
-    validated_sources = []
-
-    for source in data["sources"]:
-
-        if not isinstance(source, dict):
-            continue
-
-        url = source.get("url", "")
-
-        parsed_url = urlparse(url)
+        for field in (
+            "title",
+            "executive_summary",
+            "technical_analysis"
+        ):
+            if not isinstance(section[field], str) or not section[field].strip():
+                raise RuntimeError(
+                    f"Invalid or empty field: {language}.{field}"
+                )
 
         if (
-            parsed_url.scheme == "https"
-            and parsed_url.netloc
+            not isinstance(section["osint_findings"], list)
+            or not section["osint_findings"]
+            or not all(
+                isinstance(item, str) and item.strip()
+                for item in section["osint_findings"]
+            )
         ):
+            raise RuntimeError(
+                f"Invalid {language}.osint_findings."
+            )
 
-            validated_sources.append(source)
+        if not isinstance(section["timeline"], list):
+            raise RuntimeError(f"Invalid {language}.timeline.")
 
-    data["sources"] = validated_sources
+    native_code = str(data["native_lang_code"]).strip().lower()
+    if not re.fullmatch(r"[a-z]{2,3}", native_code):
+        raise RuntimeError("Invalid native_lang_code.")
+    data["native_lang_code"] = native_code
 
+    # Accept only HTTPS URLs explicitly returned as API citations.
+    verified_sources = []
+    annotations = message.get("annotations", [])
+    if not isinstance(annotations, list):
+        annotations = []
+
+    for annotation in annotations:
+        if not isinstance(annotation, dict):
+            continue
+
+        citation = annotation.get("url_citation")
+        if not isinstance(citation, dict):
+            continue
+
+        url = str(citation.get("url", "")).strip()
+        title = str(
+            citation.get("title", "Web search result")
+        ).strip()
+
+        try:
+            parsed_url = urlparse(url)
+        except ValueError:
+            continue
+
+        if (
+            parsed_url.scheme != "https"
+            or not parsed_url.hostname
+            or parsed_url.username
+            or parsed_url.password
+        ):
+            continue
+
+        if any(source["url"] == url for source in verified_sources):
+            continue
+
+        verified_sources.append({
+            "title": title[:300] or "Web search result",
+            "url": url,
+            "publisher": parsed_url.hostname,
+            "language_label": "Original"
+        })
+
+    if not verified_sources:
+        raise RuntimeError(
+            "OpenRouter returned no usable URL citations. "
+            "Refusing to publish an unverified report. "
+            "Check that the selected model supports web search "
+            "and returns citation annotations."
+        )
+
+    # Do not publish model-generated source URLs as verified evidence.
+    data["sources"] = verified_sources
     data["case_id"] = case_id
     data["date_range"] = date_range
 
-    print(
-        f"[CBRNE] Successfully generated {case_id}"
-    )
-
-    print(
-        f"[CBRNE] Valid source URLs: "
-        f"{len(validated_sources)}"
-    )
+    print(f"[CBRNE] Successfully generated {case_id}")
+    print(f"[CBRNE] Verified citation URLs: {len(verified_sources)}")
 
     return data

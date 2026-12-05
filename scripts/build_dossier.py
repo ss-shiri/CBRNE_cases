@@ -1,206 +1,599 @@
-name: Weekly CBRNE Intelligence Pipeline
+from __future__ import annotations
 
-on:
-  schedule:
-    - cron: "0 7 * * 1"
-  workflow_dispatch:
+import datetime as dt
+import html
+import os
+import re
+import shutil
+import sys
+import tempfile
 
-permissions:
-  contents: write
+from pathlib import Path
+from urllib.parse import urlparse
 
-concurrency:
-  group: cbrne-weekly-pipeline
-  cancel-in-progress: false
+from generate_content import generate_report
+from utils import read_json, weekly_identity, write_json
+from validate_dossier import validate_dossier
 
-jobs:
-  generate-and-publish:
-    name: Generate and Publish CBRNE Dossier
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
 
-    env:
-      PYTHONUNBUFFERED: "1"
-      PYTHONDONTWRITEBYTECODE: "1"
+ROOT = Path(__file__).resolve().parent.parent
 
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
+ARCHIVE_DIR = ROOT / "archive"
+MANIFEST_FILE = ARCHIVE_DIR / "manifest.json"
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements.txt
+INDEX_EN = ROOT / "index.html"
+INDEX_NATIVE = ROOT / "index-native.html"
+ARCHIVE_HTML = ROOT / "archive.html"
+LATEST_JSON = ROOT / "latest.json"
 
-      - name: Check Required Files
-        shell: bash
-        run: |
-          set -euo pipefail
+SITE_URL = os.getenv(
+    "SITE_URL",
+    "https://ss-shiri.github.io/CBRNE_cases/"
+).strip().rstrip("/")
 
-          test -f requirements.txt
-          test -f scripts/build_dossier.py
-          test -f scripts/publish_telegram.py
+RTL_LANGUAGES = {
+    "fa",
+    "ar",
+    "he",
+    "ur",
+    "ps",
+    "dv",
+}
 
-          echo "Required repository files are present."
 
-      - name: Install Dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+def log(message: str) -> None:
+    print(f"[CBRNE] {message}", flush=True)
 
-      - name: Validate Python
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m compileall -q scripts
-          echo "Python validation successful."
 
-      - name: Validate Configuration
-        env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-        shell: bash
-        run: |
-          set -euo pipefail
+def escape(value) -> str:
+    """HTML-escape dynamic content."""
+    return html.escape(str(value or ""), quote=True)
 
-          if [[ -z "${OPENROUTER_API_KEY:-}" ]]; then
-            echo "::error::OPENROUTER_API_KEY is missing. Add it under Settings > Secrets and variables > Actions."
-            exit 1
-          fi
 
-          if [[ -z "${TELEGRAM_BOT_TOKEN:-}" ]]; then
-            echo "::error::TELEGRAM_BOT_TOKEN is missing. Add it under Settings > Secrets and variables > Actions."
-            exit 1
-          fi
+def atomic_write_text(path: Path, content: str) -> None:
+    """Write UTF-8 text atomically."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
 
-          if [[ -z "${TELEGRAM_CHANNEL_ID:-}" ]]; then
-            echo "::error::TELEGRAM_CHANNEL_ID is missing. Add it under Settings > Secrets and variables > Actions."
-            exit 1
-          fi
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(content)
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
 
-          echo "Required configuration is present."
+        temporary_path.replace(path)
 
-      - name: Generate CBRNE Dossier
-        env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_MODEL: openrouter/free
-          SITE_URL: https://ss-shiri.github.io/CBRNE_cases
-        shell: bash
-        run: |
-          set -euo pipefail
-          python scripts/build_dossier.py
+    finally:
+        if temporary_path is not None and temporary_path.exists():
+            temporary_path.unlink()
 
-      - name: Validate Generated Dossier
-        shell: bash
-        run: |
-          set -euo pipefail
 
-          for file in index.html index-native.html archive.html latest.json; do
-            if [[ ! -s "$file" ]]; then
-              echo "::error::Missing or empty generated file: $file"
-              exit 1
-            fi
-            echo "VALID: $file"
-          done
+def safe_https_url(value) -> str | None:
+    """Return a valid HTTPS URL, or None if the URL is unsafe or malformed."""
+    if not isinstance(value, str) or not value.strip():
+        return None
 
-          python - <<'PY'
-          import json
-          from pathlib import Path
+    url = value.strip()
 
-          data = json.loads(Path("latest.json").read_text(encoding="utf-8"))
+    try:
+        parsed = urlparse(url)
+        # Accessing port also detects malformed port values.
+        _ = parsed.port
+    except (TypeError, ValueError):
+        return None
 
-          required = ("case_id", "sources", "en", "native")
-          missing = [key for key in required if key not in data]
-          if missing:
-              raise SystemExit(f"latest.json is missing required fields: {missing}")
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return None
 
-          if not data["sources"]:
-              raise SystemExit("latest.json contains no verified sources.")
+    return url
 
-          for language in ("en", "native"):
-              if not data[language].get("title"):
-                  raise SystemExit(f"latest.json has no {language} report title.")
 
-          print("Generated dossier validation passed.")
-          PY
+def localized_label(
+    report: dict,
+    key: str,
+    fallback: str,
+    native: bool,
+) -> str:
+    """Get a translated UI label, falling back to English."""
+    if native:
+        labels = report.get("ui_labels", {})
+        if isinstance(labels, dict):
+            value = labels.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
 
-      - name: Commit and Push Website
-        shell: bash
-        run: |
-          set -euo pipefail
+    return fallback
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add index.html index-native.html archive.html latest.json archive/
+def render_report(data: dict, language: str) -> str:
+    if language not in ("en", "native"):
+        raise ValueError(f"Unsupported report language: {language}")
 
-          if git diff --cached --quiet; then
-            echo "No website changes to commit."
-          else
-            git commit -m "chore: publish weekly CBRNE dossier"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-          fi
+    report = data.get(language)
+    if not isinstance(report, dict):
+        raise ValueError(f"Missing or invalid {language} report.")
 
-      - name: Publish Telegram
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-          SITE_URL: https://ss-shiri.github.io/CBRNE_cases
-        shell: bash
-        run: |
-          set -euo pipefail
-          python scripts/publish_telegram.py
+    native = language == "native"
+    language_code = (
+        str(data.get("native_lang_code", "en")).lower()
+        if native
+        else "en"
+    )
+    direction = (
+        "rtl"
+        if language_code in RTL_LANGUAGES
+        else "ltr"
+    )
 
-      - name: Save Telegram Publication State
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
+    headings = {
+        "summary": localized_label(
+            report,
+            "executive_summary",
+            "Executive Summary",
+            native,
+        ),
+        "analysis": localized_label(
+            report,
+            "technical_analysis",
+            "Technical & Safety Assessment",
+            native,
+        ),
+        "findings": localized_label(
+            report,
+            "osint_findings",
+            "Key OSINT Findings",
+            native,
+        ),
+        "timeline": localized_label(
+            report,
+            "timeline",
+            "Chronology",
+            native,
+        ),
+        "sources": localized_label(
+            report,
+            "sources_and_docs",
+            "Verified Sources",
+            native,
+        ),
+        "domain": localized_label(
+            report,
+            "domain",
+            "Domain",
+            native,
+        ),
+        "severity": localized_label(
+            report,
+            "severity",
+            "Severity",
+            native,
+        ),
+        "confidence": localized_label(
+            report,
+            "confidence",
+            "Confidence",
+            native,
+        ),
+        "location": localized_label(
+            report,
+            "location",
+            "Location",
+            native,
+        ),
+    }
 
-          if [[ ! -f .telegram-published.json ]]; then
-            echo "No Telegram publication state file to save."
-            exit 0
-          fi
+    findings = report.get("osint_findings", [])
+    if not isinstance(findings, list):
+        findings = []
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+    findings_html = "\n".join(
+        f"<li>{escape(item)}</li>"
+        for item in findings
+        if isinstance(item, str) and item.strip()
+    )
 
-          git add -f .telegram-published.json
+    timeline = report.get("timeline", [])
+    if not isinstance(timeline, list):
+        timeline = []
 
-          if git diff --cached --quiet; then
-            echo "No Telegram state changes to commit."
-          else
-            git commit -m "chore: record Telegram publication state"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-          fi
+    timeline_parts = []
+    for item in timeline:
+        if not isinstance(item, dict):
+            continue
 
-      - name: Success Summary
-        if: success()
-        shell: bash
-        run: |
-          {
-            echo "# CBRNE Pipeline"
-            echo
-            echo "Status: SUCCESS"
-            echo "AI Provider: OpenRouter"
-            echo "Model: openrouter/free"
-            echo "Website: https://ss-shiri.github.io/CBRNE_cases/"
-          } >> "$GITHUB_STEP_SUMMARY"
+        event_date = escape(item.get("date", ""))
+        event = escape(item.get("event", ""))
 
-      - name: Failure Summary
-        if: failure()
-        shell: bash
-        run: |
-          {
-            echo "# CBRNE Pipeline FAILED"
-            echo
-            echo "Review the failed step and its logs."
-            echo
-            echo "Verify the OpenRouter and Telegram Actions secrets, then inspect the API or publication error reported by the failed step."
-          } >> "$GITHUB_STEP_SUMMARY"
+        if event_date or event:
+            timeline_parts.append(
+                "<li>"
+                f"<strong>{event_date}</strong>"
+                f" — {event}"
+                "</li>"
+            )
+
+    sources = data.get("sources", [])
+    if not isinstance(sources, list):
+        sources = []
+
+    source_parts = []
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+
+        url = safe_https_url(source.get("url"))
+        if not url:
+            continue
+
+        title = escape(source.get("title", "Source"))
+        publisher = escape(source.get("publisher", ""))
+
+        publisher_text = f" — {publisher}" if publisher else ""
+
+        source_parts.append(
+            '<li><a href="'
+            f'{escape(url)}'
+            '" target="_blank" rel="noopener noreferrer">'
+            f"{title}</a>{publisher_text}</li>"
+        )
+
+    site_url = safe_https_url(SITE_URL)
+    if not site_url:
+        raise ValueError("SITE_URL must be a valid HTTPS URL.")
+
+    title = escape(report.get("title", "Untitled report"))
+    summary = escape(report.get("executive_summary", ""))
+    analysis = escape(report.get("technical_analysis", ""))
+
+    case_id = escape(data.get("case_id", ""))
+    date_range = escape(data.get("date_range", ""))
+    category = escape(data.get("category", ""))
+    severity = escape(data.get("severity", ""))
+    confidence = escape(data.get("confidence", ""))
+    country = escape(data.get("country", ""))
+    region = escape(data.get("region", ""))
+
+    english_url = f"{site_url}/index.html"
+    native_url = f"{site_url}/index-native.html"
+    archive_url = f"{site_url}/archive.html"
+    stylesheet_url = f"{site_url}/assets/css/style.css"
+
+    return f"""<!DOCTYPE html>
+<html lang="{escape(language_code)}" dir="{direction}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="index,follow">
+  <meta name="description" content="{summary[:300]}">
+  <title>{case_id} — {title}</title>
+  <link rel="stylesheet" href="{escape(stylesheet_url)}">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">CBRNE INTELLIGENCE</div>
+      <nav>
+        <a href="{escape(english_url)}">English</a>
+        <a href="{escape(native_url)}">Native</a>
+        <a href="{escape(archive_url)}">Archive</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="badge">WEEKLY OSINT DOSSIER</div>
+        <h1>{title}</h1>
+        <p class="case">{case_id}</p>
+        <p>{date_range}</p>
+      </section>
+
+      <section class="metadata">
+        <div>
+          <label>{escape(headings["domain"])}</label>
+          <strong>{category}</strong>
+        </div>
+        <div>
+          <label>{escape(headings["severity"])}</label>
+          <strong class="severity">{severity}</strong>
+        </div>
+        <div>
+          <label>{escape(headings["confidence"])}</label>
+          <strong>{confidence}</strong>
+        </div>
+        <div>
+          <label>{escape(headings["location"])}</label>
+          <strong>{country} — {region}</strong>
+        </div>
+      </section>
+
+      <section class="content">
+        <h2>{escape(headings["summary"])}</h2>
+        <p>{summary}</p>
+
+        <h2>{escape(headings["analysis"])}</h2>
+        <p>{analysis}</p>
+
+        <h2>{escape(headings["findings"])}</h2>
+        <ul>
+          {findings_html}
+        </ul>
+
+        <h2>{escape(headings["timeline"])}</h2>
+        <div class="timeline">
+          <ul>
+            {"".join(timeline_parts)}
+          </ul>
+        </div>
+
+        <h2>{escape(headings["sources"])}</h2>
+        <ol class="sources">
+          {"".join(source_parts)}
+        </ol>
+      </section>
+    </main>
+
+    <footer>
+      <p>CBRNE Intelligence — Public Safety &amp; OSINT Monitoring</p>
+      <p>Generated: {escape(data.get("generated_at", ""))}</p>
+      <p>Analytical publication. Not an official incident notification.</p>
+    </footer>
+  </div>
+</body>
+</html>
+"""
+
+
+def render_archive(manifest: list) -> str:
+    entries_html = []
+
+    for entry in manifest:
+        if not isinstance(entry, dict):
+            continue
+
+        case_id = str(entry.get("case_id", ""))
+        if not re.fullmatch(r"CASE-\d{4}-W\d{2}", case_id):
+            continue
+
+        expected_en = f"{case_id.lower()}-en.html"
+        expected_native = f"{case_id.lower()}-native.html"
+
+        english_file = str(entry.get("en_file", ""))
+        native_file = str(entry.get("native_file", ""))
+
+        # Prevent unexpected paths from being used in archive links.
+        if english_file != expected_en or native_file != expected_native:
+            continue
+
+        title = escape(entry.get("title_en", "Untitled report"))
+        country = escape(entry.get("country", ""))
+        category = escape(entry.get("category", ""))
+        date_range = escape(entry.get("date_range", ""))
+
+        location_category = country
+        if category:
+            location_category += f" — {category}" if location_category else category
+
+        entries_html.append(
+            f"""
+      <article class="archive-item">
+        <h2>{escape(case_id)}</h2>
+        <h3>{title}</h3>
+        <p>{location_category}</p>
+        <p>{date_range}</p>
+        <a href="archive/{escape(english_file)}">English report</a>
+        |
+        <a href="archive/{escape(native_file)}">Native report</a>
+      </article>
+"""
+        )
+
+    entries = (
+        "\n".join(entries_html)
+        if entries_html
+        else "<p>No archived reports available.</p>"
+    )
+
+    site_url = safe_https_url(SITE_URL)
+    if not site_url:
+        raise ValueError("SITE_URL must be a valid HTTPS URL.")
+
+    stylesheet_url = f"{site_url}/assets/css/style.css"
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="index,follow">
+  <title>CBRNE Intelligence — Archive</title>
+  <link rel="stylesheet" href="{escape(stylesheet_url)}">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">CBRNE INTELLIGENCE</div>
+      <nav>
+        <a href="{escape(site_url)}/index.html">Current report</a>
+        <a href="{escape(site_url)}/archive.html">Archive</a>
+        <a href="{escape(site_url)}/index-native.html">Native</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="badge">REPORT REPOSITORY</div>
+        <h1>Weekly OSINT Archive</h1>
+        <p>Historical CBRNE public-safety dossiers.</p>
+      </section>
+
+      <section class="content">
+        {entries}
+      </section>
+    </main>
+
+    <footer>
+      <p>CBRNE Intelligence — Public Safety &amp; OSINT Monitoring</p>
+    </footer>
+  </div>
+</body>
+</html>
+"""
+
+
+def archive_previous_report(old_data: dict) -> list:
+    manifest = read_json(MANIFEST_FILE, [])
+
+    if not isinstance(manifest, list):
+        manifest = []
+
+    old_case_id = old_data.get("case_id")
+    if (
+        not isinstance(old_case_id, str)
+        or not re.fullmatch(r"CASE-\d{4}-W\d{2}", old_case_id)
+    ):
+        return manifest
+
+    if any(
+        isinstance(entry, dict)
+        and entry.get("case_id") == old_case_id
+        for entry in manifest
+    ):
+        return manifest
+
+    if not INDEX_EN.is_file() or not INDEX_NATIVE.is_file():
+        log(
+            "Previous report files are missing; "
+            "skipping archive entry to avoid broken links."
+        )
+        return manifest
+
+    ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+
+    english_name = f"{old_case_id.lower()}-en.html"
+    native_name = f"{old_case_id.lower()}-native.html"
+
+    shutil.copy2(INDEX_EN, ARCHIVE_DIR / english_name)
+    shutil.copy2(INDEX_NATIVE, ARCHIVE_DIR / native_name)
+
+    english_report = old_data.get("en", {})
+    title_en = (
+        english_report.get("title", "Untitled report")
+        if isinstance(english_report, dict)
+        else "Untitled report"
+    )
+
+    manifest.insert(
+        0,
+        {
+            "case_id": old_case_id,
+            "date_range": old_data.get("date_range", ""),
+            "category": old_data.get("category", "CBRNE"),
+            "country": old_data.get("country", ""),
+            "title_en": title_en,
+            "en_file": english_name,
+            "native_file": native_name,
+        },
+    )
+
+    return manifest
+
+
+def main() -> None:
+    if not os.getenv("OPENROUTER_API_KEY", "").strip():
+        raise RuntimeError(
+            "OPENROUTER_API_KEY is missing. "
+            "Configure it in GitHub Actions Secrets."
+        )
+
+    if not SITE_URL.startswith("https://"):
+        raise RuntimeError("SITE_URL must start with https://.")
+
+    ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+
+    if not MANIFEST_FILE.exists():
+        write_json(MANIFEST_FILE, [])
+
+    case_id, date_range = weekly_identity()
+    log(f"Starting {case_id}")
+
+    old_data = read_json(LATEST_JSON, {})
+    if not isinstance(old_data, dict):
+        old_data = {}
+
+    # Reuse a complete report if this week's report already exists.
+    if (
+        old_data.get("case_id") == case_id
+        and INDEX_EN.is_file()
+        and INDEX_NATIVE.is_file()
+        and ARCHIVE_HTML.is_file()
+    ):
+        log(
+            "This week's dossier already exists; "
+            "keeping the existing generated files."
+        )
+        return
+
+    log(
+        "Generating dossier with OpenRouter."
+    )
+
+    data = generate_report(case_id, date_range)
+
+    if not isinstance(data, dict):
+        raise RuntimeError(
+            "generate_report did not return a JSON object."
+        )
+
+    data["case_id"] = case_id
+    data["date_range"] = date_range
+    data["generated_at"] = (
+        dt.datetime.now(dt.timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+    )
+
+    # Validate the final data before changing published files.
+    validate_dossier(data)
+
+    english_html = render_report(data, "en")
+    native_html = render_report(data, "native")
+
+    manifest = archive_previous_report(old_data)
+
+    # Write generated files after generation and validation succeed.
+    atomic_write_text(INDEX_EN, english_html)
+    atomic_write_text(INDEX_NATIVE, native_html)
+    write_json(LATEST_JSON, data)
+    write_json(MANIFEST_FILE, manifest)
+    atomic_write_text(ARCHIVE_HTML, render_archive(manifest))
+
+    log("Dossier generated successfully.")
+    log(f"English report: {INDEX_EN}")
+    log(f"Native report: {INDEX_NATIVE}")
+    log(f"Archive page: {ARCHIVE_HTML}")
+    log(f"Latest JSON: {LATEST_JSON}")
+    log(f"Verified sources: {len(data.get('sources', []))}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        log("Execution interrupted.")
+        sys.exit(130)
+    except Exception as exc:
+        log(f"FATAL: {exc}")
+        sys.exit(1)

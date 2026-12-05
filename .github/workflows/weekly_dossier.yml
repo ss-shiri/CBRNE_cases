@@ -1,13 +1,13 @@
 name: Weekly CBRNE Intelligence Pipeline
 
-on:
-  schedule:
-    - cron: "0 7 * * 1"
+on: schedule:
 
-  workflow_dispatch:
+- cron: "0 7 * * 1"
 
-permissions:
-  contents: write
+
+workflow_dispatch:
+
+permissions: contents: write
 
 concurrency: group: cbrne-weekly-pipeline cancel-in-progress: false
 
@@ -16,8 +16,6 @@ jobs: generate-and-publish: name: Generate and Publish CBRNE Dossier runs-on: ub
 env:
   PYTHONUNBUFFERED: "1"
   PYTHONDONTWRITEBYTECODE: "1"
-  OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || 'openrouter/free' }}
-  SITE_URL: https://ss-shiri.github.io/CBRNE_cases/
 
 steps:
   - name: Checkout Repository
@@ -30,64 +28,67 @@ steps:
     with:
       python-version: "3.12"
 
-  - name: Check Required Files
+  - name: Validate Repository
     shell: bash
     run: |
       set -euo pipefail
 
       test -f requirements.txt
       test -f scripts/build_dossier.py
-      test -f config.py
 
-      echo "Repository structure OK."
+      echo "Repository validation successful."
 
   - name: Install Dependencies
     shell: bash
     run: |
       set -euo pipefail
-
       python -m pip install --upgrade pip
-      pip install -r requirements.txt
+      python -m pip install -r requirements.txt
 
-  - name: Validate Python
+  - name: Validate Python Syntax
     shell: bash
     run: |
       set -euo pipefail
-
       python -m compileall -q scripts
       python -m py_compile config.py
 
-      echo "Python validation successful."
+      echo "Python syntax validation successful."
 
-  - name: Validate OpenRouter Secret
+  - name: Validate OpenRouter Configuration
     shell: bash
     env:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
     run: |
       set -euo pipefail
 
-      if [[ -z "${OPENROUTER_API_KEY:-}" ]]; then
+      if [[ -z "$OPENROUTER_API_KEY" ]]; then
         echo "::error::OPENROUTER_API_KEY is missing."
         exit 1
       fi
 
-      echo "OpenRouter API key is configured."
+      echo "OpenRouter API key detected."
+
+      if [[ -z "$OPENROUTER_MODEL" ]]; then
+        echo "Using model configured in Python."
+      else
+        echo "OpenRouter model configured."
+      fi
 
   - name: Generate CBRNE Dossier
     shell: bash
     env:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || 'openrouter/free' }}
-      SITE_URL: https://ss-shiri.github.io/CBRNE_cases/
+      OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
+      SITE_URL: https://ss-shiri.github.io/CBRNE_cases
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-      PUBLISH_TELEGRAM: "true"
+      PUBLISH_TELEGRAM: "false"
     run: |
       set -euo pipefail
-
       python scripts/build_dossier.py
 
-  - name: Validate Generated Pages
+  - name: Validate Generated Files
     shell: bash
     run: |
       set -euo pipefail
@@ -97,7 +98,6 @@ steps:
           echo "::error::Missing generated file: $file"
           exit 1
         fi
-
         echo "VALID: $file"
       done
 
@@ -125,6 +125,17 @@ steps:
         echo "# CBRNE Pipeline"
         echo ""
         echo "Status: SUCCESS"
-        echo "AI Provider: OpenRouter"
-        echo "Model: ${OPENROUTER_MODEL}"
-        echo "Website: ${SITE
+        echo "Provider: OpenRouter"
+        echo "Website: https://ss-shiri.github.io/CBRNE_cases/"
+      } >> "$GITHUB_STEP_SUMMARY"
+
+  - name: Failure Summary
+    if: failure()
+    run: |
+      {
+        echo "# CBRNE Pipeline FAILED"
+        echo ""
+        echo "Check the first failed step."
+        echo "Provider: OpenRouter"
+        echo "Gemini is not used by this workflow."
+      } >> "$GITHUB_STEP_SUMMARY"

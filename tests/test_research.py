@@ -1,4 +1,4 @@
-from scripts.validation.validate_sources import (
+from scripts.publishing.validation.validate_sources import (
     validate_source,
     validate_sources
 )

@@ -1,0 +1,109 @@
+{
+  "version": "2.0",
+  "name": "CBRNE Intelligence Taxonomy",
+  "domains": [
+    {
+      "id": "chemical",
+      "label": "Chemical",
+      "description": "Chemical safety, environmental incidents, public health, and regulatory developments."
+    },
+    {
+      "id": "biological",
+      "label": "Biological",
+      "description": "Biological public health events, disease surveillance, biosafety governance, and institutional response."
+    },
+    {
+      "id": "radiological",
+      "label": "Radiological",
+      "description": "Radiation safety, environmental monitoring, exposure assessment, and regulatory response."
+    },
+    {
+      "id": "nuclear",
+      "label": "Nuclear",
+      "description": "Nuclear safety, safeguards, regulatory developments, and public-interest monitoring."
+    },
+    {
+      "id": "explosive",
+      "label": "Explosive",
+      "description": "Industrial explosions, infrastructure incidents, emergency response, and post-incident public safety."
+    }
+  ],
+  "severity_levels": [
+    "Low",
+    "Moderate",
+    "High",
+    "Critical"
+  ],
+  "confidence_levels": [
+    "Low",
+    "Moderate",
+    "High"
+  ],
+  "evidence_statuses": [
+    "Confirmed",
+    "Corroborated",
+    "Preliminary",
+    "Disputed",
+    "Unverified"
+  ],
+  "source_types": [
+    "Government",
+    "International Organization",
+    "Regulatory Authority",
+    "Scientific Institution",
+    "Academic Publication",
+    "Established News Organization",
+    "Other Public Source"
+  ],
+  "analysis_dimensions": [
+    "Incident Overview",
+    "Public Safety",
+    "Environmental Impact",
+    "Public Health",
+    "Institutional Response",
+    "Regulatory Developments",
+    "Emerging Trends",
+    "Information Gaps"
+  ],
+  "geographical_scopes": [
+    "Global",
+    "Regional",
+    "National",
+    "Local"
+  ],
+  "report_languages": {
+    "primary": "en",
+    "default_native": "fa",
+    "supported_directions": [
+      "ltr",
+      "rtl"
+    ]
+  },
+  "source_policy": {
+    "minimum_sources": 2,
+    "require_https": true,
+    "require_unique_urls": true,
+    "prefer_primary_sources": true,
+    "require_public_accessible_sources": true
+  },
+  "safety_policy": {
+    "allowed_focus": [
+      "Public safety",
+      "Environmental monitoring",
+      "Public health",
+      "Emergency management",
+      "Regulatory response",
+      "Institutional governance",
+      "Non-operational OSINT",
+      "Scientific and policy developments"
+    ],
+    "excluded_content": [
+      "Weapon construction instructions",
+      "Hazardous material synthesis procedures",
+      "Operational attack methods",
+      "Actionable harmful procedures",
+      "Tactical deployment guidance",
+      "Evasion and concealment guidance"
+    ]
+  }
+}

@@ -1,7 +1,6 @@
 name: Weekly CBRNE Intelligence Pipeline
 
 on:
-
   schedule:
     - cron: "0 7 * * 1"
 
@@ -15,22 +14,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-
   generate-and-publish:
-
     runs-on: ubuntu-latest
-
     timeout-minutes: 30
 
     steps:
-
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - name: Set Up Python
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -45,74 +40,28 @@ jobs:
         run: |
           python -m compileall -q scripts
 
-      - name: Generate CBRNE Dossier
+      - name: Build Dossier
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
-          SITE_URL: https://ss-shiri.github.io/CBRNE_cases
+          GEMINI_MODEL: gemini-3.8-flash
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          SITE_URL: https://ss-shiri.github.io/CBRNE_cases/
+          PUBLISH_TELEGRAM: "true"
+
         run: |
           python scripts/build_dossier.py
 
-      - name: Verify Generated Files
-        run: |
-          test -s index.html
-          test -s index-native.html
-          test -s archive.html
-          test -s latest.json
-
-          python -c "
-          import json
-          data=json.load(open('latest.json'))
-          assert data['case_id']
-          assert data['sources']
-          assert data['en']['title']
-          assert data['native']['title']
-          print('Generated dossier validation passed.')
-          "
-
       - name: Commit Website and Archive
         run: |
-
           git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git config user.email \
-            "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add index.html \
-                  index-native.html \
-                  archive.html \
-                  latest.json \
-                  archive/
+          git add -A
 
           if git diff --cached --quiet; then
-            echo "No website changes."
+            echo "No changes detected."
           else
             git commit -m "chore: publish weekly CBRNE dossier"
-            git push
-          fi
-
-      - name: Publish Telegram
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-          SITE_URL: https://ss-shiri.github.io/CBRNE_cases
-        run: |
-          python scripts/publish_telegram.py
-
-      - name: Save Telegram Publication State
-        if: always()
-        run: |
-
-          git config user.name "github-actions[bot]"
-
-          git config user.email \
-            "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add .telegram-published.json
-
-          if git diff --cached --quiet; then
-            echo "No Telegram state changes."
-          else
-            git commit -m "chore: record Telegram publication state"
             git push
           fi

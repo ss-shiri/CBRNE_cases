@@ -1,13 +1,13 @@
 name: Weekly CBRNE Intelligence Pipeline
 
-"on": schedule:
+on:
+  schedule:
+    - cron: "0 7 * * 1"
 
-- cron: "0 7 * * 1"
+  workflow_dispatch:
 
-
-workflow_dispatch:
-
-permissions: contents: write
+permissions:
+  contents: write
 
 concurrency: group: cbrne-weekly-pipeline cancel-in-progress: false
 

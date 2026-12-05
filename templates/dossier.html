@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>{{ dossier.title }}</title>
+
+    <link rel="stylesheet" href="../assets/css/style.css">
+
+    <meta name="description"
+          content="{{ dossier.summary }}">
+
+</head>
+
+<body>
+
+<header class="site-header">
+
+    <div class="container">
+
+        <h1>CBRNE Research Dossier</h1>
+
+        <p>
+            Evidence-Based Research and Public Safety Analysis
+        </p>
+
+    </div>
+
+</header>
+
+
+<main class="container">
+
+    <section class="dossier-header">
+
+        <h2>{{ dossier.title }}</h2>
+
+        <p class="metadata">
+            Generated:
+            {{ dossier.generated_at }}
+        </p>
+
+        <p class="metadata">
+            Classification:
+            {{ dossier.classification | default("Public") }}
+        </p>
+
+    </section>
+
+
+    <section class="executive-summary">
+
+        <h2>Executive Summary</h2>
+
+        <p>
+            {{ dossier.summary }}
+        </p>
+
+    </section>
+
+
+    <section class="research-cases">
+
+        <h2>Documented Cases</h2>
+
+        {% for case in dossier.cases %}
+
+        <article class="case-card">
+
+            <h3>
+                {{ loop.index }}.
+                {{ case.title }}
+            </h3>
+
+            <div class="case-metadata">
+
+                <p>
+                    <strong>Date:</strong>
+                    {{ case.date }}
+                </p>
+
+                <p>
+                    <strong>Location:</strong>
+                    {{ case.location }}
+                </p>
+
+                <p>
+                    <strong>Category:</strong>
+                    {{ case.category }}
+                </p>
+
+            </div>
+
+
+            <div class="case-description">
+
+                <h4>Description</h4>
+
+                <p>
+                    {{ case.description }}
+                </p>
+
+            </div>
+
+
+            {% if case.assessment %}
+
+            <div class="case-assessment">
+
+                <h4>Assessment</h4>
+
+                <p>
+                    {{ case.assessment }}
+                </p>
+
+            </div>
+
+            {% endif %}
+
+
+            <div class="case-sources">
+
+                <h4>Sources</h4>
+
+                <ul>
+
+                    {% for source in case.sources %}
+
+                    <li>
+
+                        <a href="{{ source.url }}"
+                           target="_blank"
+                           rel="noopener noreferrer">
+
+                            {{ source.title }}
+
+                        </a>
+
+                    </li>
+
+                    {% endfor %}
+
+                </ul>
+
+            </div>
+
+        </article>
+
+        {% endfor %}
+
+    </section>
+
+
+    <section class="methodology">
+
+        <h2>Methodology</h2>
+
+        <p>
+            This dossier is based on publicly available
+            information and documented sources.
+            Findings should be interpreted according
+            to the reliability and limitations of
+            the cited evidence.
+        </p>
+
+    </section>
+
+
+    <section class="disclaimer">
+
+        <h2>Disclaimer</h2>
+
+        <p>
+            This document is intended for academic
+            research, public awareness, historical
+            documentation and defensive public safety
+            analysis.
+        </p>
+
+    </section>
+
+</main>
+
+
+<footer class="site-footer">
+
+    <div class="container">
+
+        <p>
+            CBRNE Cases Research Archive
+        </p>
+
+        <p>
+            Evidence-Based Documentation
+        </p>
+
+    </div>
+
+</footer>
+
+</body>
+
+</html>

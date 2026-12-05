@@ -1,0 +1,165 @@
+:root {
+    --bg: #f3f2ed;
+    --paper: #ffffff;
+    --ink: #171717;
+    --muted: #686868;
+    --accent: #a52a2a;
+    --line: #dedbd2;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: Arial, sans-serif;
+    line-height: 1.8;
+}
+
+.container {
+    max-width: 950px;
+    margin: auto;
+    padding: 25px;
+}
+
+header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 2px solid var(--ink);
+    padding-bottom: 20px;
+    gap: 20px;
+}
+
+.brand {
+    font-weight: bold;
+    letter-spacing: 2px;
+}
+
+nav a {
+    margin: 0 8px;
+    text-decoration: none;
+    color: var(--ink);
+}
+
+nav a:hover {
+    color: var(--accent);
+}
+
+.hero {
+    background: var(--paper);
+    padding: 35px;
+    margin-top: 35px;
+    border: 1px solid var(--line);
+}
+
+.badge {
+    color: var(--accent);
+    font-size: 12px;
+    letter-spacing: 2px;
+    font-weight: bold;
+}
+
+h1 {
+    font-size: 32px;
+    line-height: 1.4;
+}
+
+h2 {
+    margin-top: 40px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 10px;
+}
+
+.metadata {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin: 25px 0;
+}
+
+.metadata div {
+    background: var(--paper);
+    padding: 18px;
+    border: 1px solid var(--line);
+}
+
+.metadata label {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.severity {
+    color: var(--accent);
+}
+
+.content {
+    background: var(--paper);
+    padding: 35px;
+    border: 1px solid var(--line);
+}
+
+.timeline-item {
+    border-left: 3px solid var(--accent);
+    padding-left: 20px;
+    margin: 20px 0;
+}
+
+.source {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+    overflow-wrap: anywhere;
+}
+
+a {
+    color: #8d2424;
+}
+
+.archive-item {
+    padding: 20px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    margin: 20px 0;
+}
+
+footer {
+    margin-top: 40px;
+    padding-top: 20px;
+    border-top: 1px solid var(--ink);
+    color: var(--muted);
+    font-size: 12px;
+}
+
+html[dir="rtl"] body {
+    text-align: right;
+}
+
+@media(max-width: 650px) {
+
+    .container {
+        padding: 12px;
+    }
+
+    header {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .metadata {
+        grid-template-columns: repeat(2, 1fr);
+    }
+
+    h1 {
+        font-size: 24px;
+    }
+
+    .hero,
+    .content {
+        padding: 20px;
+    }
+
+}

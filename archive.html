@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>CBRNE Cases Archive</title>
+
+    <link rel="stylesheet" href="assets/css/style.css">
+
+</head>
+
+<body>
+
+<header class="site-header">
+
+    <div class="container">
+
+        <h1>Research Archive</h1>
+
+        <p>CBRNE Cases Documentation</p>
+
+        <nav>
+
+            <a href="index.html">Home</a>
+
+            <a href="archive.html">Archive</a>
+
+        </nav>
+
+    </div>
+
+</header>
+
+
+<main class="container">
+
+    <section>
+
+        <h2>Archived Reports</h2>
+
+        <p>
+            Browse verified and reviewed research reports.
+        </p>
+
+        <div id="archive-statistics">
+
+            Loading archive information...
+
+        </div>
+
+    </section>
+
+
+    <section>
+
+        <div id="archive-list">
+
+            Loading reports...
+
+        </div>
+
+    </section>
+
+</main>
+
+
+<footer class="site-footer">
+
+    <div class="container">
+
+        <p>CBRNE Cases Research Archive</p>
+
+    </div>
+
+</footer>
+
+
+<script>
+
+async function loadArchive() {
+
+    const archiveList = document.getElementById(
+        "archive-list"
+    );
+
+    const statistics = document.getElementById(
+        "archive-statistics"
+    );
+
+    try {
+
+        const response = await fetch(
+            "archive/manifest.json"
+        );
+
+        if (!response.ok) {
+            throw new Error("Archive unavailable");
+        }
+
+        const archive = await response.json();
+
+        const reports = archive.reports || [];
+
+        statistics.textContent =
+            "Total Reports: " + reports.length;
+
+        archiveList.replaceChildren();
+
+        if (reports.length === 0) {
+
+            archiveList.textContent =
+                "No reports have been published yet.";
+
+            return;
+        }
+
+        reports.forEach(report => {
+
+            const article = document.createElement("article");
+
+            article.className = "archive-card";
+
+            const title = document.createElement("h3");
+
+            title.textContent = report.title;
+
+            const date = document.createElement("p");
+
+            date.textContent =
+                "Date: " + (report.date || "Unknown");
+
+            const category = document.createElement("p");
+
+            category.textContent =
+                "Category: " + (report.category || "Unclassified");
+
+            const summary = document.createElement("p");
+
+            summary.textContent = report.summary || "";
+
+            article.append(
+                title,
+                date,
+                category,
+                summary
+            );
+
+            if (report.file) {
+
+                const link = document.createElement("a");
+
+                link.href = report.file;
+
+                link.textContent = "Read Report";
+
+                link.className = "button";
+
+                article.appendChild(link);
+
+            }
+
+            archiveList.appendChild(article);
+
+        });
+
+    } catch (error) {
+
+        archiveList.textContent =
+            "Unable to load archive.";
+
+    }
+
+}
+
+loadArchive();
+
+</script>
+
+</body>
+
+</html>

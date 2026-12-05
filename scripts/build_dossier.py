@@ -728,7 +728,10 @@ a{{color:#a52a2a}}
 
 
 def main():
+    ARCHIVE.mkdir(parents=True, exist_ok=True)
 
+    if not MANIFEST.exists():
+        write_json(MANIFEST, [])
     now = utc_now()
 
     case_id, date_range = get_week_stamp(now)

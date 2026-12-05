@@ -1,8 +1,8 @@
 name: Weekly CBRNE Intelligence Pipeline
 
 on:
-
   schedule:
+    # Every Monday at 07:00 UTC
     - cron: "0 7 * * 1"
 
   workflow_dispatch:
@@ -15,19 +15,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-
   generate-and-publish:
 
     runs-on: ubuntu-latest
 
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
+
+      # ------------------------------------------------------
+      # 1. CHECKOUT
+      # ------------------------------------------------------
 
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # ------------------------------------------------------
+      # 2. PYTHON
+      # ------------------------------------------------------
 
       - name: Set Up Python
         uses: actions/setup-python@v5
@@ -36,29 +43,112 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
+      # ------------------------------------------------------
+      # 3. DEPENDENCIES
+      # ------------------------------------------------------
+
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      # ------------------------------------------------------
+      # 4. VALIDATE PYTHON
+      # ------------------------------------------------------
+
       - name: Validate Python Files
         run: |
-          python -m compileall -q scripts config.py
+          python -m compileall -q scripts
 
-      - name: Build Dossier and Publish Telegram
+      # ------------------------------------------------------
+      # 5. CHECK MODEL CONFIGURATION
+      # ------------------------------------------------------
+
+      - name: Verify Gemini Configuration
         env:
-          env:
+          GEMINI_MODEL: gemini-3.5-flash-lite
+        run: |
+          python - <<'PY'
+          import os
+
+          model = os.environ.get("GEMINI_MODEL", "").strip()
+
+          if not model:
+              raise SystemExit("ERROR: GEMINI_MODEL is empty")
+
+          if model == "gemini-2.5-flash":
+              raise SystemExit("ERROR: Deprecated model detected")
+
+          print(f"Configured Gemini model: {model}")
+          PY
+
+      # ------------------------------------------------------
+      # 6. BUILD DOSSIER
+      # ------------------------------------------------------
+
+      - name: Build Weekly CBRNE Dossier
+        env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: gemini-3.5-flash-lite
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-          SITE_URL: ${{ secrets.SITE_URL }}
-          PUBLISH_TELEGRAM: "true"
 
         run: |
           python scripts/build_dossier.py
 
-      - name: Commit Website and Archive
+      # ------------------------------------------------------
+      # 7. VERIFY OUTPUT
+      # ------------------------------------------------------
+
+      - name: Verify Generated Files
+        run: |
+
+          python - <<'PY'
+          from pathlib import Path
+          import json
+
+          root = Path(".")
+
+          required_files = [
+              "index.html",
+              "index-native.html",
+              "archive.html",
+              "archive/manifest.json",
+              "latest.json",
+          ]
+
+          for filename in required_files:
+
+              path = root / filename
+
+              if not path.exists():
+                  raise SystemExit(
+                      f"Missing generated file: {filename}"
+                  )
+
+              if path.stat().st_size == 0:
+                  raise SystemExit(
+                      f"Empty generated file: {filename}"
+                  )
+
+              print(f"OK: {filename}")
+
+          with open(
+              "latest.json",
+              encoding="utf-8"
+          ) as file:
+
+              report = json.load(file)
+
+          print("Case ID:", report["case_id"])
+          print("Category:", report["category"])
+          print("Sources:", len(report["sources"]))
+
+          PY
+
+      # ------------------------------------------------------
+      # 8. COMMIT AND PUSH
+      # ------------------------------------------------------
+
+      - name: Commit and Push Updates
         run: |
 
           git config user.name "github-actions[bot]"
@@ -69,11 +159,13 @@ jobs:
           git add -A
 
           if git diff --cached --quiet; then
-            echo "No changes detected."
+
+            echo "No changes to commit."
+
           else
 
             git commit -m \
-              "chore: publish weekly CBRNE dossier"
+              "chore: publish weekly CBRNE intelligence dossier"
 
             git push
 

@@ -28,7 +28,7 @@ LATEST_JSON = ROOT / "latest.json"
 
 SITE_URL = os.getenv(
     "SITE_URL",
-    "https://ss-shiri.github.io/CBRNE_cases/"
+    "https://ss-shiri.github.io/CBRNE_cases"
 ).strip().rstrip("/")
 
 RTL_LANGUAGES = {
@@ -45,15 +45,13 @@ def log(message: str) -> None:
     print(f"[CBRNE] {message}", flush=True)
 
 
-def escape(value) -> str:
-    """HTML-escape dynamic content."""
+def esc(value) -> str:
     return html.escape(str(value or ""), quote=True)
 
 
 def atomic_write_text(path: Path, content: str) -> None:
-    """Write UTF-8 text atomically."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path: Path | None = None
+    temporary_path = None
 
     try:
         with tempfile.NamedTemporaryFile(
@@ -77,7 +75,6 @@ def atomic_write_text(path: Path, content: str) -> None:
 
 
 def safe_https_url(value) -> str | None:
-    """Return a valid HTTPS URL, or None if the URL is unsafe or malformed."""
     if not isinstance(value, str) or not value.strip():
         return None
 
@@ -85,7 +82,6 @@ def safe_https_url(value) -> str | None:
 
     try:
         parsed = urlparse(url)
-        # Accessing port also detects malformed port values.
         _ = parsed.port
     except (TypeError, ValueError):
         return None
@@ -101,13 +97,12 @@ def safe_https_url(value) -> str | None:
     return url
 
 
-def localized_label(
+def get_label(
     report: dict,
     key: str,
     fallback: str,
     native: bool,
 ) -> str:
-    """Get a translated UI label, falling back to English."""
     if native:
         labels = report.get("ui_labels", {})
         if isinstance(labels, dict):
@@ -120,77 +115,48 @@ def localized_label(
 
 def render_report(data: dict, language: str) -> str:
     if language not in ("en", "native"):
-        raise ValueError(f"Unsupported report language: {language}")
+        raise ValueError(f"Unsupported language: {language}")
 
     report = data.get(language)
     if not isinstance(report, dict):
-        raise ValueError(f"Missing or invalid {language} report.")
+        raise ValueError(f"Missing or invalid {language} report")
 
     native = language == "native"
-    language_code = (
+    lang_code = (
         str(data.get("native_lang_code", "en")).lower()
         if native
         else "en"
     )
-    direction = (
-        "rtl"
-        if language_code in RTL_LANGUAGES
-        else "ltr"
-    )
+    direction = "rtl" if lang_code in RTL_LANGUAGES else "ltr"
 
     headings = {
-        "summary": localized_label(
+        "domain": get_label(report, "domain", "Domain", native),
+        "severity": get_label(report, "severity", "Severity", native),
+        "confidence": get_label(report, "confidence", "Confidence", native),
+        "location": get_label(report, "location", "Location", native),
+        "summary": get_label(
             report,
             "executive_summary",
             "Executive Summary",
             native,
         ),
-        "analysis": localized_label(
+        "analysis": get_label(
             report,
             "technical_analysis",
             "Technical & Safety Assessment",
             native,
         ),
-        "findings": localized_label(
+        "findings": get_label(
             report,
             "osint_findings",
             "Key OSINT Findings",
             native,
         ),
-        "timeline": localized_label(
-            report,
-            "timeline",
-            "Chronology",
-            native,
-        ),
-        "sources": localized_label(
+        "timeline": get_label(report, "timeline", "Chronology", native),
+        "sources": get_label(
             report,
             "sources_and_docs",
             "Verified Sources",
-            native,
-        ),
-        "domain": localized_label(
-            report,
-            "domain",
-            "Domain",
-            native,
-        ),
-        "severity": localized_label(
-            report,
-            "severity",
-            "Severity",
-            native,
-        ),
-        "confidence": localized_label(
-            report,
-            "confidence",
-            "Confidence",
-            native,
-        ),
-        "location": localized_label(
-            report,
-            "location",
-            "Location",
             native,
         ),
     }
@@ -200,7 +166,7 @@ def render_report(data: dict, language: str) -> str:
         findings = []
 
     findings_html = "\n".join(
-        f"<li>{escape(item)}</li>"
+        f"<li>{esc(item)}</li>"
         for item in findings
         if isinstance(item, str) and item.strip()
     )
@@ -209,27 +175,24 @@ def render_report(data: dict, language: str) -> str:
     if not isinstance(timeline, list):
         timeline = []
 
-    timeline_parts = []
+    timeline_html = []
     for item in timeline:
         if not isinstance(item, dict):
             continue
 
-        event_date = escape(item.get("date", ""))
-        event = escape(item.get("event", ""))
+        event_date = esc(item.get("date", ""))
+        event = esc(item.get("event", ""))
 
         if event_date or event:
-            timeline_parts.append(
-                "<li>"
-                f"<strong>{event_date}</strong>"
-                f" — {event}"
-                "</li>"
+            timeline_html.append(
+                f"<li><strong>{event_date}</strong> — {event}</li>"
             )
 
     sources = data.get("sources", [])
     if not isinstance(sources, list):
         sources = []
 
-    source_parts = []
+    source_html = []
     for source in sources:
         if not isinstance(source, dict):
             continue
@@ -238,57 +201,41 @@ def render_report(data: dict, language: str) -> str:
         if not url:
             continue
 
-        title = escape(source.get("title", "Source"))
-        publisher = escape(source.get("publisher", ""))
-
+        title = esc(source.get("title", "Source"))
+        publisher = esc(source.get("publisher", ""))
         publisher_text = f" — {publisher}" if publisher else ""
 
-        source_parts.append(
-            '<li><a href="'
-            f'{escape(url)}'
-            '" target="_blank" rel="noopener noreferrer">'
-            f"{title}</a>{publisher_text}</li>"
+        source_html.append(
+            f'<li><a href="{esc(url)}" target="_blank" '
+            f'rel="noopener noreferrer">{title}</a>{publisher_text}</li>'
         )
 
     site_url = safe_https_url(SITE_URL)
     if not site_url:
-        raise ValueError("SITE_URL must be a valid HTTPS URL.")
+        raise ValueError("SITE_URL must be a valid HTTPS URL")
 
-    title = escape(report.get("title", "Untitled report"))
-    summary = escape(report.get("executive_summary", ""))
-    analysis = escape(report.get("technical_analysis", ""))
-
-    case_id = escape(data.get("case_id", ""))
-    date_range = escape(data.get("date_range", ""))
-    category = escape(data.get("category", ""))
-    severity = escape(data.get("severity", ""))
-    confidence = escape(data.get("confidence", ""))
-    country = escape(data.get("country", ""))
-    region = escape(data.get("region", ""))
-
-    english_url = f"{site_url}/index.html"
-    native_url = f"{site_url}/index-native.html"
-    archive_url = f"{site_url}/archive.html"
-    stylesheet_url = f"{site_url}/assets/css/style.css"
+    title = esc(report.get("title", "Untitled report"))
+    summary = esc(report.get("executive_summary", ""))
+    analysis = esc(report.get("technical_analysis", ""))
 
     return f"""<!DOCTYPE html>
-<html lang="{escape(language_code)}" dir="{direction}">
+<html lang="{esc(lang_code)}" dir="{direction}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="index,follow">
   <meta name="description" content="{summary[:300]}">
-  <title>{case_id} — {title}</title>
-  <link rel="stylesheet" href="{escape(stylesheet_url)}">
+  <title>{esc(data.get("case_id"))} — {title}</title>
+  <link rel="stylesheet" href="{esc(site_url)}/assets/css/style.css">
 </head>
 <body>
   <div class="container">
     <header>
       <div class="brand">CBRNE INTELLIGENCE</div>
       <nav>
-        <a href="{escape(english_url)}">English</a>
-        <a href="{escape(native_url)}">Native</a>
-        <a href="{escape(archive_url)}">Archive</a>
+        <a href="{esc(site_url)}/index.html">English</a>
+        <a href="{esc(site_url)}/index-native.html">Native</a>
+        <a href="{esc(site_url)}/archive.html">Archive</a>
       </nav>
     </header>
 
@@ -296,58 +243,52 @@ def render_report(data: dict, language: str) -> str:
       <section class="hero">
         <div class="badge">WEEKLY OSINT DOSSIER</div>
         <h1>{title}</h1>
-        <p class="case">{case_id}</p>
-        <p>{date_range}</p>
+        <p class="case">{esc(data.get("case_id"))}</p>
+        <p>{esc(data.get("date_range"))}</p>
       </section>
 
       <section class="metadata">
         <div>
-          <label>{escape(headings["domain"])}</label>
-          <strong>{category}</strong>
+          <label>{esc(headings["domain"])}</label>
+          <strong>{esc(data.get("category"))}</strong>
         </div>
         <div>
-          <label>{escape(headings["severity"])}</label>
-          <strong class="severity">{severity}</strong>
+          <label>{esc(headings["severity"])}</label>
+          <strong class="severity">{esc(data.get("severity"))}</strong>
         </div>
         <div>
-          <label>{escape(headings["confidence"])}</label>
-          <strong>{confidence}</strong>
+          <label>{esc(headings["confidence"])}</label>
+          <strong>{esc(data.get("confidence"))}</strong>
         </div>
         <div>
-          <label>{escape(headings["location"])}</label>
-          <strong>{country} — {region}</strong>
+          <label>{esc(headings["location"])}</label>
+          <strong>{esc(data.get("country"))} — {esc(data.get("region"))}</strong>
         </div>
       </section>
 
       <section class="content">
-        <h2>{escape(headings["summary"])}</h2>
+        <h2>{esc(headings["summary"])}</h2>
         <p>{summary}</p>
 
-        <h2>{escape(headings["analysis"])}</h2>
+        <h2>{esc(headings["analysis"])}</h2>
         <p>{analysis}</p>
 
-        <h2>{escape(headings["findings"])}</h2>
-        <ul>
-          {findings_html}
-        </ul>
+        <h2>{esc(headings["findings"])}</h2>
+        <ul>{findings_html}</ul>
 
-        <h2>{escape(headings["timeline"])}</h2>
+        <h2>{esc(headings["timeline"])}</h2>
         <div class="timeline">
-          <ul>
-            {"".join(timeline_parts)}
-          </ul>
+          <ul>{"".join(timeline_html)}</ul>
         </div>
 
-        <h2>{escape(headings["sources"])}</h2>
-        <ol class="sources">
-          {"".join(source_parts)}
-        </ol>
+        <h2>{esc(headings["sources"])}</h2>
+        <ol class="sources">{"".join(source_html)}</ol>
       </section>
     </main>
 
     <footer>
       <p>CBRNE Intelligence — Public Safety &amp; OSINT Monitoring</p>
-      <p>Generated: {escape(data.get("generated_at", ""))}</p>
+      <p>Generated: {esc(data.get("generated_at", ""))}</p>
       <p>Analytical publication. Not an official incident notification.</p>
     </footer>
   </div>
@@ -370,32 +311,31 @@ def render_archive(manifest: list) -> str:
         expected_en = f"{case_id.lower()}-en.html"
         expected_native = f"{case_id.lower()}-native.html"
 
-        english_file = str(entry.get("en_file", ""))
+        en_file = str(entry.get("en_file", ""))
         native_file = str(entry.get("native_file", ""))
 
-        # Prevent unexpected paths from being used in archive links.
-        if english_file != expected_en or native_file != expected_native:
+        if en_file != expected_en or native_file != expected_native:
             continue
 
-        title = escape(entry.get("title_en", "Untitled report"))
-        country = escape(entry.get("country", ""))
-        category = escape(entry.get("category", ""))
-        date_range = escape(entry.get("date_range", ""))
+        title = esc(entry.get("title_en", "Untitled report"))
+        country = esc(entry.get("country", ""))
+        category = esc(entry.get("category", ""))
+        date_range = esc(entry.get("date_range", ""))
 
-        location_category = country
+        location = country
         if category:
-            location_category += f" — {category}" if location_category else category
+            location += f" — {category}" if location else category
 
         entries_html.append(
             f"""
       <article class="archive-item">
-        <h2>{escape(case_id)}</h2>
+        <h2>{esc(case_id)}</h2>
         <h3>{title}</h3>
-        <p>{location_category}</p>
+        <p>{location}</p>
         <p>{date_range}</p>
-        <a href="archive/{escape(english_file)}">English report</a>
+        <a href="archive/{esc(en_file)}">English report</a>
         |
-        <a href="archive/{escape(native_file)}">Native report</a>
+        <a href="archive/{esc(native_file)}">Native report</a>
       </article>
 """
         )
@@ -408,9 +348,7 @@ def render_archive(manifest: list) -> str:
 
     site_url = safe_https_url(SITE_URL)
     if not site_url:
-        raise ValueError("SITE_URL must be a valid HTTPS URL.")
-
-    stylesheet_url = f"{site_url}/assets/css/style.css"
+        raise ValueError("SITE_URL must be a valid HTTPS URL")
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -419,16 +357,16 @@ def render_archive(manifest: list) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="index,follow">
   <title>CBRNE Intelligence — Archive</title>
-  <link rel="stylesheet" href="{escape(stylesheet_url)}">
+  <link rel="stylesheet" href="{esc(site_url)}/assets/css/style.css">
 </head>
 <body>
   <div class="container">
     <header>
       <div class="brand">CBRNE INTELLIGENCE</div>
       <nav>
-        <a href="{escape(site_url)}/index.html">Current report</a>
-        <a href="{escape(site_url)}/archive.html">Archive</a>
-        <a href="{escape(site_url)}/index-native.html">Native</a>
+        <a href="{esc(site_url)}/index.html">Current report</a>
+        <a href="{esc(site_url)}/archive.html">Archive</a>
+        <a href="{esc(site_url)}/index-native.html">Native</a>
       </nav>
     </header>
 
@@ -455,7 +393,6 @@ def render_archive(manifest: list) -> str:
 
 def archive_previous_report(old_data: dict) -> list:
     manifest = read_json(MANIFEST_FILE, [])
-
     if not isinstance(manifest, list):
         manifest = []
 
@@ -474,24 +411,21 @@ def archive_previous_report(old_data: dict) -> list:
         return manifest
 
     if not INDEX_EN.is_file() or not INDEX_NATIVE.is_file():
-        log(
-            "Previous report files are missing; "
-            "skipping archive entry to avoid broken links."
-        )
+        log("Previous report pages are absent; skipping archive copy.")
         return manifest
 
     ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
 
-    english_name = f"{old_case_id.lower()}-en.html"
+    en_name = f"{old_case_id.lower()}-en.html"
     native_name = f"{old_case_id.lower()}-native.html"
 
-    shutil.copy2(INDEX_EN, ARCHIVE_DIR / english_name)
+    shutil.copy2(INDEX_EN, ARCHIVE_DIR / en_name)
     shutil.copy2(INDEX_NATIVE, ARCHIVE_DIR / native_name)
 
-    english_report = old_data.get("en", {})
+    old_en = old_data.get("en", {})
     title_en = (
-        english_report.get("title", "Untitled report")
-        if isinstance(english_report, dict)
+        old_en.get("title", "Untitled report")
+        if isinstance(old_en, dict)
         else "Untitled report"
     )
 
@@ -503,7 +437,7 @@ def archive_previous_report(old_data: dict) -> list:
             "category": old_data.get("category", "CBRNE"),
             "country": old_data.get("country", ""),
             "title_en": title_en,
-            "en_file": english_name,
+            "en_file": en_name,
             "native_file": native_name,
         },
     )
@@ -515,11 +449,11 @@ def main() -> None:
     if not os.getenv("OPENROUTER_API_KEY", "").strip():
         raise RuntimeError(
             "OPENROUTER_API_KEY is missing. "
-            "Configure it in GitHub Actions Secrets."
+            "Add it under repository Actions secrets."
         )
 
-    if not SITE_URL.startswith("https://"):
-        raise RuntimeError("SITE_URL must start with https://.")
+    if not safe_https_url(SITE_URL):
+        raise RuntimeError("SITE_URL must be a valid HTTPS URL.")
 
     ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -533,29 +467,20 @@ def main() -> None:
     if not isinstance(old_data, dict):
         old_data = {}
 
-    # Reuse a complete report if this week's report already exists.
     if (
         old_data.get("case_id") == case_id
         and INDEX_EN.is_file()
         and INDEX_NATIVE.is_file()
         and ARCHIVE_HTML.is_file()
     ):
-        log(
-            "This week's dossier already exists; "
-            "keeping the existing generated files."
-        )
+        log("This week's dossier already exists; keeping it.")
         return
 
-    log(
-        "Generating dossier with OpenRouter."
-    )
-
+    log("Generating dossier with OpenRouter.")
     data = generate_report(case_id, date_range)
 
     if not isinstance(data, dict):
-        raise RuntimeError(
-            "generate_report did not return a JSON object."
-        )
+        raise RuntimeError("Report generator returned an invalid object.")
 
     data["case_id"] = case_id
     data["date_range"] = date_range
@@ -565,15 +490,14 @@ def main() -> None:
         .isoformat()
     )
 
-    # Validate the final data before changing published files.
     validate_dossier(data)
 
+    # Render before modifying the currently published files.
     english_html = render_report(data, "en")
     native_html = render_report(data, "native")
 
     manifest = archive_previous_report(old_data)
 
-    # Write generated files after generation and validation succeed.
     atomic_write_text(INDEX_EN, english_html)
     atomic_write_text(INDEX_NATIVE, native_html)
     write_json(LATEST_JSON, data)
@@ -585,7 +509,7 @@ def main() -> None:
     log(f"Native report: {INDEX_NATIVE}")
     log(f"Archive page: {ARCHIVE_HTML}")
     log(f"Latest JSON: {LATEST_JSON}")
-    log(f"Verified sources: {len(data.get('sources', []))}")
+    log(f"Sources: {len(data.get('sources', []))}")
 
 
 if __name__ == "__main__":

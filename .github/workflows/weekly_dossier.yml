@@ -1,64 +1,59 @@
 name: Weekly CBRNE Intelligence Dossier
 
-on:
-  schedule:
-    - cron: "0 6 * * 1"
+on: schedule:
 
-  workflow_dispatch:
+- cron: "0 6 * * 1"
 
-permissions:
-  contents: read
 
-concurrency:
-  group: weekly-dossier
-  cancel-in-progress: false
+workflow_dispatch:
 
-jobs:
-  generate-dossier:
+permissions: contents: read
 
-    runs-on: ubuntu-latest
+concurrency: group: weekly-dossier cancel-in-progress: false
 
-    timeout-minutes: 30
+jobs: generate-dossier:
 
-    steps:
+runs-on: ubuntu-latest
 
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+timeout-minutes: 30
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: "pip"
+steps:
 
-      - name: Install Dependencies
-        run: |
-          python -m pip install --upgrade pip
+  - name: Checkout Repository
+    uses: actions/checkout@v4
 
-          if [ -f requirements.txt ]; then
-            pip install -r requirements.txt
-          fi
+  - name: Set up Python
+    uses: actions/setup-python@v5
+    with:
+      python-version: "3.11"
+      cache: "pip"
 
-      - name: Validate Environment
-        env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        run: |
-          if [ -z "$OPENROUTER_API_KEY" ]; then
-            echo "Missing OPENROUTER_API_KEY secret."
-            exit 1
-          fi
+  - name: Install Dependencies
+    run: |
+      python -m pip install --upgrade pip
+      pip install -r requirements.txt
 
-      - name: Generate Weekly Dossier
-        env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        run: |
-          python -m scripts.weekly_dossier
+  - name: Validate Environment
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    run: |
+      if [ -z "$GEMINI_API_KEY" ]; then
+        echo "Missing GEMINI_API_KEY secret."
+        exit 1
+      fi
 
-      - name: Upload Generated Reports
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: weekly-cbrne-dossier
-          path: reports/
-          if-no-files-found: warn
-          retention-days: 30
+  - name: Generate Weekly Dossier
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+    run: |
+      python -m scripts.build_dossier
+
+  - name: Upload Generated Reports
+    if: success()
+    uses: actions/upload-artifact@v4
+    with:
+      name: weekly-cbrne-dossier
+      path: reports/
+      if-no-files-found: warn
+      retention-days: 30

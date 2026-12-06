@@ -3,42 +3,58 @@ from __future__ import annotations
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from typing import Any
+from urllib.parse import urlparse
 
 from config import settings
 
 
 class OpenRouterError(RuntimeError):
-    """Raised when an OpenRouter request fails."""
+    """Raised when a Gemini API request fails."""
 
 
 class OpenRouterClient:
+
     def __init__(self) -> None:
-        self.api_key = settings.openrouter_api_key
-        self.model = settings.openrouter_model
-        self.endpoint = settings.openrouter_url
-        self.timeout = settings.openrouter_timeout
-        self.max_retries = settings.openrouter_max_retries
+
+        self.api_key = settings.gemini_api_key
+        self.model = settings.gemini_model
+        self.timeout = settings.gemini_timeout
+        self.max_retries = settings.gemini_max_retries
+
+        self.endpoint = (
+            "https://generativelanguage.googleapis.com/"
+            "v1beta/models/"
+            f"{self.model}:generateContent"
+        )
 
         if not self.api_key:
             raise OpenRouterError(
-                "OPENROUTER_API_KEY is missing."
+                "GEMINI_API_KEY is missing."
             )
 
         if not self.model:
             raise OpenRouterError(
-                "OPENROUTER_MODEL is missing."
+                "GEMINI_MODEL is missing."
             )
 
+    # ================================================
+    # REQUEST HEADERS
+    # ================================================
+
     def _headers(self) -> dict[str, str]:
+
         return {
-            "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
-            "HTTP-Referer": settings.site_url,
-            "X-Title": settings.app_name,
+            "x-goog-api-key": self.api_key,
         }
+
+    # ================================================
+    # HTTP REQUEST
+    # ================================================
 
     def _request(
         self,
@@ -51,14 +67,20 @@ class OpenRouterClient:
         ).encode("utf-8")
 
         retryable_codes = {
-            408, 425, 429,
-            500, 502, 503, 504,
+            408,
+            425,
+            429,
+            500,
+            502,
+            503,
+            504,
         }
 
         for attempt in range(
             1,
             self.max_retries + 1,
         ):
+
             request = urllib.request.Request(
                 self.endpoint,
                 data=body,
@@ -67,8 +89,9 @@ class OpenRouterClient:
             )
 
             try:
+
                 print(
-                    f"[OPENROUTER] Request "
+                    f"[GEMINI] Request "
                     f"{attempt}/{self.max_retries}",
                     flush=True,
                 )
@@ -84,17 +107,18 @@ class OpenRouterClient:
 
                 if not isinstance(result, dict):
                     raise OpenRouterError(
-                        "Invalid API response structure."
+                        "Invalid Gemini response structure."
                     )
 
                 if result.get("error"):
                     raise OpenRouterError(
-                        f"API error: {result['error']}"
+                        f"Gemini API error: {result['error']}"
                     )
 
                 return result
 
             except urllib.error.HTTPError as exc:
+
                 error_body = exc.read().decode(
                     "utf-8",
                     errors="replace",
@@ -104,13 +128,14 @@ class OpenRouterClient:
                     exc.code in retryable_codes
                     and attempt < self.max_retries
                 ):
+
                     delay = min(
-                        10 * (2 ** (attempt - 1)),
-                        90,
+                        5 * (2 ** (attempt - 1)),
+                        60,
                     )
 
                     print(
-                        f"[OPENROUTER] HTTP {exc.code}; "
+                        f"[GEMINI] HTTP {exc.code}; "
                         f"retrying in {delay}s.",
                         flush=True,
                     )
@@ -119,7 +144,7 @@ class OpenRouterClient:
                     continue
 
                 raise OpenRouterError(
-                    f"HTTP {exc.code}: "
+                    f"Gemini HTTP {exc.code}: "
                     f"{error_body[:2000]}"
                 ) from exc
 
@@ -129,13 +154,14 @@ class OpenRouterClient:
             ) as exc:
 
                 if attempt < self.max_retries:
+
                     delay = min(
-                        10 * attempt,
-                        60,
+                        5 * attempt,
+                        30,
                     )
 
                     print(
-                        f"[OPENROUTER] Connection error; "
+                        f"[GEMINI] Connection error; "
                         f"retrying in {delay}s.",
                         flush=True,
                     )
@@ -144,17 +170,75 @@ class OpenRouterClient:
                     continue
 
                 raise OpenRouterError(
-                    f"Connection failed: {exc}"
+                    f"Gemini connection failed: {exc}"
                 ) from exc
 
             except json.JSONDecodeError as exc:
+
                 raise OpenRouterError(
-                    "OpenRouter returned invalid JSON."
+                    "Gemini returned invalid JSON."
                 ) from exc
 
         raise OpenRouterError(
-            "Maximum retry attempts exceeded."
+            "Maximum Gemini retry attempts exceeded."
         )
+
+    # ================================================
+    # MESSAGE CONVERSION
+    # ================================================
+
+    @staticmethod
+    def _convert_messages(
+        messages: list[dict[str, str]],
+    ) -> tuple[str, list[dict[str, Any]]]:
+
+        system_parts = []
+        contents = []
+
+        for message in messages:
+
+            role = message.get("role", "user")
+            content = message.get("content", "")
+
+            if not isinstance(content, str):
+                continue
+
+            if role == "system":
+
+                system_parts.append(content)
+
+            elif role in {"user", "assistant"}:
+
+                contents.append({
+
+                    "role": (
+                        "model"
+                        if role == "assistant"
+                        else "user"
+                    ),
+
+                    "parts": [
+                        {
+                            "text": content
+                        }
+                    ],
+
+                })
+
+        if not contents:
+            raise OpenRouterError(
+                "No valid messages were provided."
+            )
+
+        system_instruction = "\n\n".join(
+            system_parts
+        )
+
+        return system_instruction, contents
+
+    # ================================================
+    # CHAT COMPLETION
+    # ================================================
 
     def chat(
         self,
@@ -166,50 +250,222 @@ class OpenRouterClient:
         max_tokens: int | None = None,
     ) -> dict[str, Any]:
 
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": messages,
+        system_instruction, contents = (
+            self._convert_messages(messages)
+        )
+
+        generation_config = {
+
             "temperature": (
-                settings.openrouter_temperature
+                settings.gemini_temperature
                 if temperature is None
                 else temperature
             ),
-            "max_tokens": (
-                settings.openrouter_max_tokens
+
+            "maxOutputTokens": (
+                settings.gemini_max_tokens
                 if max_tokens is None
                 else max_tokens
             ),
+
         }
 
+        payload: dict[str, Any] = {
+
+            "contents": contents,
+
+            "generationConfig": generation_config,
+
+        }
+
+        if system_instruction:
+
+            payload["systemInstruction"] = {
+                "parts": [
+                    {
+                        "text": system_instruction
+                    }
+                ]
+            }
+
+        # Google Search Grounding
+
         if web_search:
+
             if not settings.web_search_enabled:
+
                 raise OpenRouterError(
                     "Web Search is disabled."
                 )
 
-            tool: dict[str, Any] = {
-                "type": "openrouter:web_search",
-                "parameters": {
-                    "max_results": (
-                        settings.web_search_max_results
-                    ),
-                },
-            }
+            payload["tools"] = [
+                {
+                    "google_search": {}
+                }
+            ]
 
-            if settings.web_search_engine != "auto":
-                tool["parameters"]["engine"] = (
-                    settings.web_search_engine
-                )
-
-            payload["tools"] = [tool]
+        # Structured JSON output
 
         if json_schema is not None:
-            payload["response_format"] = {
-                "type": "json_schema",
-                "json_schema": json_schema,
-            }
 
-        return self._request(payload)
+            generation_config["responseMimeType"] = (
+                "application/json"
+            )
+
+            generation_config["responseSchema"] = (
+                json_schema
+            )
+
+        response = self._request(payload)
+
+        return self._normalize_response(response)
+
+    # ================================================
+    # RESPONSE NORMALIZATION
+    # ================================================
+
+    @staticmethod
+    def _normalize_response(
+        response: dict[str, Any],
+    ) -> dict[str, Any]:
+
+        candidates = response.get("candidates", [])
+
+        if not isinstance(candidates, list) or not candidates:
+
+            raise OpenRouterError(
+                "Gemini returned no candidates."
+            )
+
+        candidate = candidates[0]
+
+        if not isinstance(candidate, dict):
+
+            raise OpenRouterError(
+                "Invalid Gemini candidate."
+            )
+
+        finish_reason = candidate.get(
+            "finishReason",
+            "",
+        )
+
+        if finish_reason == "MAX_TOKENS":
+
+            raise OpenRouterError(
+                "Gemini response was truncated "
+                "because the output token limit was reached."
+            )
+
+        content = candidate.get("content", {})
+
+        if not isinstance(content, dict):
+
+            raise OpenRouterError(
+                "Invalid Gemini content structure."
+            )
+
+        parts = content.get("parts", [])
+
+        text_content = "".join(
+
+            part.get("text", "")
+
+            for part in parts
+
+            if isinstance(part, dict)
+            and isinstance(part.get("text"), str)
+
+        )
+
+        if not text_content.strip():
+
+            raise OpenRouterError(
+                "Gemini returned empty content."
+            )
+
+        annotations = []
+
+        grounding = candidate.get(
+            "groundingMetadata",
+            {},
+        )
+
+        if isinstance(grounding, dict):
+
+            chunks = grounding.get(
+                "groundingChunks",
+                [],
+            )
+
+            for chunk in chunks:
+
+                if not isinstance(chunk, dict):
+                    continue
+
+                web = chunk.get("web", {})
+
+                if not isinstance(web, dict):
+                    continue
+
+                url = web.get("uri", "")
+
+                if not isinstance(url, str):
+                    continue
+
+                title = web.get(
+                    "title",
+                    "Web Search Result",
+                )
+
+                annotations.append({
+
+                    "url_citation": {
+
+                        "url": url,
+
+                        "title": title,
+
+                    }
+
+                })
+
+        return {
+
+            "choices": [
+
+                {
+
+                    "finish_reason": (
+                        "length"
+                        if finish_reason == "MAX_TOKENS"
+                        else "stop"
+                    ),
+
+                    "message": {
+
+                        "role": "assistant",
+
+                        "content": text_content,
+
+                        "annotations": annotations,
+
+                    },
+
+                }
+
+            ],
+
+            "usage": response.get(
+                "usageMetadata",
+                {},
+            ),
+
+        }
+
+    # ================================================
+    # EXTRACT MESSAGE
+    # ================================================
 
     @staticmethod
     def extract_message(
@@ -219,6 +475,7 @@ class OpenRouterClient:
         choices = response.get("choices")
 
         if not isinstance(choices, list) or not choices:
+
             raise OpenRouterError(
                 "Response contains no choices."
             )
@@ -226,24 +483,30 @@ class OpenRouterClient:
         choice = choices[0]
 
         if not isinstance(choice, dict):
+
             raise OpenRouterError(
                 "Invalid response choice."
             )
 
         if choice.get("finish_reason") == "length":
+
             raise OpenRouterError(
-                "Response was truncated because the token limit "
-                "was reached."
+                "Response was truncated."
             )
 
         message = choice.get("message")
 
         if not isinstance(message, dict):
+
             raise OpenRouterError(
                 "Response contains no valid message."
             )
 
         return message
+
+    # ================================================
+    # EXTRACT CONTENT
+    # ================================================
 
     @staticmethod
     def extract_content(
@@ -253,38 +516,47 @@ class OpenRouterClient:
         content = message.get("content")
 
         if isinstance(content, str):
+
             result = content
 
         elif isinstance(content, list):
+
             result = "".join(
+
                 item.get("text", "")
+
                 for item in content
+
                 if isinstance(item, dict)
                 and isinstance(item.get("text"), str)
+
             )
 
         else:
+
             result = ""
 
         if not result.strip():
+
             raise OpenRouterError(
                 "Model returned empty content."
             )
 
         return result.strip()
 
+    # ================================================
+    # EXTRACT SOURCES
+    # ================================================
+
     @staticmethod
     def extract_sources(
         message: dict[str, Any],
     ) -> list[dict[str, str]]:
-        """
-        Extract URLs explicitly returned as citation annotations.
 
-        Citation presence establishes provenance of the URL,
-        not independent verification of its contents.
-        """
-
-        annotations = message.get("annotations", [])
+        annotations = message.get(
+            "annotations",
+            [],
+        )
 
         if not isinstance(annotations, list):
             return []
@@ -293,10 +565,13 @@ class OpenRouterClient:
         seen = set()
 
         for annotation in annotations:
+
             if not isinstance(annotation, dict):
                 continue
 
-            citation = annotation.get("url_citation")
+            citation = annotation.get(
+                "url_citation"
+            )
 
             if not isinstance(citation, dict):
                 continue
@@ -308,16 +583,13 @@ class OpenRouterClient:
 
             url = url.strip()
 
-            if not url.startswith("https://"):
-                continue
-
-            from urllib.parse import urlparse
-
             try:
+
                 parsed = urlparse(url)
 
                 if (
-                    not parsed.hostname
+                    parsed.scheme != "https"
+                    or not parsed.hostname
                     or parsed.username
                     or parsed.password
                 ):
@@ -344,13 +616,22 @@ class OpenRouterClient:
                 title = "Web Search Result"
 
             sources.append({
+
                 "title": title[:300],
+
                 "url": url,
+
                 "publisher": parsed.hostname,
+
                 "language_label": "Original",
+
             })
 
         return sources
+
+    # ================================================
+    # GENERATE JSON
+    # ================================================
 
     def generate_json(
         self,
@@ -363,29 +644,48 @@ class OpenRouterClient:
     ) -> tuple[dict[str, Any], dict[str, Any]]:
 
         response = self.chat(
+
             messages,
+
             web_search=web_search,
+
             json_schema=schema,
+
             temperature=temperature,
+
             max_tokens=max_tokens,
+
         )
 
-        message = self.extract_message(response)
-        content = self.extract_content(message)
+        message = self.extract_message(
+            response
+        )
+
+        content = self.extract_content(
+            message
+        )
 
         try:
+
             data = json.loads(content)
+
         except json.JSONDecodeError as exc:
+
             raise OpenRouterError(
-                "Model did not return valid JSON."
+                "Gemini did not return valid JSON."
             ) from exc
 
         if not isinstance(data, dict):
+
             raise OpenRouterError(
                 "Generated JSON must be an object."
             )
 
         return data, message
 
+
+# ================================================
+# CLIENT INSTANCE
+# ================================================
 
 client = OpenRouterClient

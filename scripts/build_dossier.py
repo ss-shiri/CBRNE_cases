@@ -2,17 +2,18 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import hashlib
 
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from providers.openrouter import (
-    OpenRouterClient,
-    OpenRouterError,
+from providers.gemini import (
+    GeminiClient,
+    GeminiError,
 )
+
+from config import settings
 
 
 # =====================================================
@@ -21,15 +22,11 @@ from providers.openrouter import (
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = settings.data_dir
 
 REPORT_DIR = BASE_DIR / "reports"
 
-SCHEMA_FILE = (
-    BASE_DIR
-    / "config"
-    / "cbrne_taxonomy.json"
-)
+SCHEMA_FILE = DATA_DIR / "taxonomy.json"
 
 REPORT_DIR.mkdir(
     parents=True,
@@ -37,7 +34,11 @@ REPORT_DIR.mkdir(
 )
 
 logging.basicConfig(
-    level=logging.INFO,
+    level=getattr(
+        logging,
+        settings.log_level.upper(),
+        logging.INFO,
+    ),
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
@@ -65,11 +66,12 @@ class DossierBuilder:
 
     def __init__(self):
 
-        self.client = OpenRouterClient()
+        settings.validate()
+
+        self.client = GeminiClient()
 
         self.generated_at = (
-            datetime.now(timezone.utc)
-            .isoformat()
+            datetime.now(timezone.utc).isoformat()
         )
 
         self.sources: list[dict[str, Any]] = []
@@ -79,7 +81,6 @@ class DossierBuilder:
         self.analysis: dict[str, Any] = {}
 
         self.dossier_id = self._generate_id()
-
 
     # =================================================
     # ID GENERATION
@@ -96,7 +97,6 @@ class DossierBuilder:
         ).hexdigest()[:8]
 
         return f"CBRNE-{timestamp}-{digest}"
-
 
     # =================================================
     # LOAD TAXONOMY
@@ -129,12 +129,12 @@ class DossierBuilder:
             taxonomy = json.load(file)
 
         if not isinstance(taxonomy, dict):
+
             raise ValueError(
                 "Invalid taxonomy structure."
             )
 
         return taxonomy
-
 
     # =================================================
     # LOAD RESEARCH DATA
@@ -195,8 +195,12 @@ class DossierBuilder:
                     exc,
                 )
 
-        return records
+        logger.info(
+            "Total research records loaded: %d",
+            len(records),
+        )
 
+        return records
 
     # =================================================
     # NORMALIZE EVIDENCE
@@ -253,6 +257,7 @@ class DossierBuilder:
                 "Disputed",
                 "Unverified",
             }:
+
                 status = "Unverified"
 
             normalized.append({
@@ -290,8 +295,12 @@ class DossierBuilder:
 
             })
 
-        return normalized
+        logger.info(
+            "Normalized evidence records: %d",
+            len(normalized),
+        )
 
+        return normalized
 
     # =================================================
     # REMOVE DUPLICATES
@@ -306,14 +315,16 @@ class DossierBuilder:
 
         for record in records:
 
-            url = record.get("url", "").rstrip("/")
+            url = record.get(
+                "url",
+                "",
+            ).rstrip("/")
 
             if url and url not in unique:
 
                 unique[url] = record
 
         return list(unique.values())
-
 
     # =================================================
     # DOMAIN CLASSIFICATION
@@ -345,7 +356,6 @@ class DossierBuilder:
             classified[domain].append(record)
 
         return classified
-
 
     # =================================================
     # BUILD ANALYSIS PROMPT
@@ -392,10 +402,9 @@ class DossierBuilder:
             })
 
         system_prompt = """
-You are a public-interest CBRNE intelligence analyst.
+You are a public-interest CBRNE research analyst.
 
-Your task is to produce evidence-based, non-operational
-analytical reports.
+Produce evidence-based, non-operational analytical reports.
 
 Focus on:
 
@@ -427,7 +436,7 @@ Return a structured analytical report.
 """
 
         user_prompt = f"""
-Prepare a CBRNE intelligence dossier section.
+Prepare a CBRNE research dossier section.
 
 DOMAIN:
 {domain}
@@ -443,7 +452,7 @@ AVAILABLE EVIDENCE:
     indent=2,
 )}
 
-Produce the following sections:
+Produce these sections:
 
 1. Executive Summary
 2. Key Developments
@@ -480,9 +489,8 @@ Do not provide operationally harmful details.
 
         ]
 
-
     # =================================================
-    # ANALYZE DOMAIN
+    # ANALYZE DOMAIN WITH GEMINI
     # =================================================
 
     def analyze_domain(
@@ -511,6 +519,12 @@ Do not provide operationally harmful details.
 
             }
 
+        logger.info(
+            "Sending %s evidence records to Gemini: %s",
+            len(records),
+            domain,
+        )
+
         messages = self.build_analysis_prompt(
             domain,
             records,
@@ -520,8 +534,11 @@ Do not provide operationally harmful details.
         response = self.client.chat(
             messages,
             web_search=False,
-            temperature=0.2,
-            max_tokens=5000,
+            temperature=settings.gemini_temperature,
+            max_tokens=min(
+                settings.gemini_max_tokens,
+                5000,
+            ),
         )
 
         message = self.client.extract_message(
@@ -530,6 +547,17 @@ Do not provide operationally harmful details.
 
         content = self.client.extract_content(
             message
+        )
+
+        if not content.strip():
+
+            raise GeminiError(
+                f"Gemini returned empty analysis for {domain}."
+            )
+
+        logger.info(
+            "Gemini analysis completed: %s",
+            domain,
         )
 
         return {
@@ -553,7 +581,6 @@ Do not provide operationally harmful details.
             ],
 
         }
-
 
     # =================================================
     # GENERATE COMPLETE DOSSIER
@@ -587,11 +614,19 @@ Do not provide operationally harmful details.
             self.evidence
         )
 
+        if not self.evidence:
+
+            raise ValueError(
+                "No valid research evidence available. "
+                "Dossier generation aborted."
+            )
+
         classified = self.classify_records(
             self.evidence
         )
 
         self.sources = [
+
             {
                 "source_id": f"S{i}",
                 "title": record["title"],
@@ -600,10 +635,12 @@ Do not provide operationally harmful details.
                 "published_at": record["published_at"],
                 "source_type": record["source_type"],
             }
+
             for i, record in enumerate(
                 self.evidence,
                 start=1,
             )
+
         ]
 
         domain_reports = {}
@@ -635,6 +672,42 @@ Do not provide operationally harmful details.
 
         }
 
+        evidence_summary = {
+
+            "total_records": len(self.evidence),
+
+            "confirmed": sum(
+                1
+                for item in self.evidence
+                if item["evidence_status"] == "Confirmed"
+            ),
+
+            "corroborated": sum(
+                1
+                for item in self.evidence
+                if item["evidence_status"] == "Corroborated"
+            ),
+
+            "preliminary": sum(
+                1
+                for item in self.evidence
+                if item["evidence_status"] == "Preliminary"
+            ),
+
+            "disputed": sum(
+                1
+                for item in self.evidence
+                if item["evidence_status"] == "Disputed"
+            ),
+
+            "unverified": sum(
+                1
+                for item in self.evidence
+                if item["evidence_status"] == "Unverified"
+            ),
+
+        }
+
         dossier = {
 
             "metadata": {
@@ -656,63 +729,25 @@ Do not provide operationally harmful details.
                     self.evidence
                 ),
 
+                "ai_provider": "Google Gemini",
+
+                "ai_model": settings.gemini_model,
+
             },
 
             "domains": domain_reports,
 
             "sources": self.sources,
 
-            "evidence_summary": {
-
-                "total_records": len(
-                    self.evidence
-                ),
-
-                "confirmed": sum(
-                    1
-                    for item in self.evidence
-                    if item["evidence_status"]
-                    == "Confirmed"
-                ),
-
-                "corroborated": sum(
-                    1
-                    for item in self.evidence
-                    if item["evidence_status"]
-                    == "Corroborated"
-                ),
-
-                "preliminary": sum(
-                    1
-                    for item in self.evidence
-                    if item["evidence_status"]
-                    == "Preliminary"
-                ),
-
-                "disputed": sum(
-                    1
-                    for item in self.evidence
-                    if item["evidence_status"]
-                    == "Disputed"
-                ),
-
-                "unverified": sum(
-                    1
-                    for item in self.evidence
-                    if item["evidence_status"]
-                    == "Unverified"
-                ),
-
-            },
+            "evidence_summary": evidence_summary,
 
         }
 
         logger.info(
-            "Dossier generation completed."
+            "Dossier generation completed successfully."
         )
 
         return dossier
-
 
     # =================================================
     # SAVE JSON
@@ -734,21 +769,30 @@ Do not provide operationally harmful details.
             ".json.tmp"
         )
 
-        with temporary_path.open(
-            "w",
-            encoding="utf-8",
-        ) as file:
+        try:
 
-            json.dump(
-                dossier,
-                file,
-                ensure_ascii=False,
-                indent=2,
+            with temporary_path.open(
+                "w",
+                encoding="utf-8",
+            ) as file:
+
+                json.dump(
+                    dossier,
+                    file,
+                    ensure_ascii=False,
+                    indent=2,
+                )
+
+            temporary_path.replace(
+                output_path
             )
 
-        temporary_path.replace(
-            output_path
-        )
+        except OSError:
+
+            if temporary_path.exists():
+                temporary_path.unlink()
+
+            raise
 
         logger.info(
             "JSON report saved: %s",
@@ -756,7 +800,6 @@ Do not provide operationally harmful details.
         )
 
         return output_path
-
 
     # =================================================
     # SAVE MARKDOWN
@@ -800,6 +843,10 @@ Do not provide operationally harmful details.
             f"{metadata['generated_at']}",
 
             f"**Language:** {language}",
+
+            f"**AI Provider:** Google Gemini",
+
+            f"**AI Model:** {metadata['ai_model']}",
 
             f"**Total Sources:** "
             f"{metadata['total_sources']}",
@@ -854,12 +901,9 @@ Do not provide operationally harmful details.
 
             )
 
-        filename = (
-            f"{self.dossier_id}_"
-            f"{language}.md"
+        output_path = REPORT_DIR / (
+            f"{self.dossier_id}_{language}.md"
         )
-
-        output_path = REPORT_DIR / filename
 
         output_path.write_text(
             "\n".join(lines),
@@ -872,7 +916,6 @@ Do not provide operationally harmful details.
         )
 
         return output_path
-
 
     # =================================================
     # RUN PIPELINE
@@ -902,6 +945,12 @@ Do not provide operationally harmful details.
             "json": str(json_path),
 
             "markdown": str(markdown_path),
+
+            "provider": "Google Gemini",
+
+            "model": settings.gemini_model,
+
+            "status": "success",
 
         }
 
@@ -945,7 +994,7 @@ def main() -> None:
         )
 
     except (
-        OpenRouterError,
+        GeminiError,
         ValueError,
         OSError,
     ) as exc:

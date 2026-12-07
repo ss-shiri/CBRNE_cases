@@ -1,8 +1,15 @@
-from future import annotations
+from __future__ import annotations
 
-import json import logging import random import time import urllib.error import urllib.parse import urllib.request
+import json
+import logging
+import random
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
-from typing import Any from urllib.parse import urlparse
+from typing import Any
+from urllib.parse import urlparse
 
 from config import settings
 

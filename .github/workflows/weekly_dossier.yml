@@ -1,61 +1,81 @@
 name: Weekly CBRNE Intelligence Dossier
 
-on: schedule:
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
 
-- cron: '0 6 * * 1'
+permissions:
+  contents: write
 
+concurrency:
+  group: weekly-dossier
+  cancel-in-progress: false
 
-workflow_dispatch:
+jobs:
+  generate-dossier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
 
-permissions: contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-concurrency: group: weekly-dossier cancel-in-progress: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
-jobs: generate-dossier: runs-on: ubuntu-latest timeout-minutes: 30
+      - name: Verify Project Files
+        run: |
+          echo "Checking project files..."
+          test -f requirements.txt
+          test -f scripts/build_dossier.py
+          echo "Requirements:"
+          cat -n requirements.txt
 
-steps:
-  - name: Checkout Repository
-    uses: actions/checkout@v4
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
 
-  - name: Set up Python
-    uses: actions/setup-python@v5
-    with:
-      python-version: '3.11'
+      - name: Validate Environment
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "Missing GEMINI_API_KEY secret."
+            exit 1
+          fi
 
-  - name: Verify Project Files
-    run: |
-      echo "Checking project files..."
-      test -f requirements.txt
-      test -f scripts/build_dossier.py
-      echo "Requirements:"
-      cat -n requirements.txt
+      - name: Generate Weekly Dossier
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: |
+          python -m scripts.build_dossier
 
-  - name: Install Dependencies
-    run: |
-      python -m pip install --upgrade pip
-      python -m pip install -r requirements.txt
+      - name: Commit and Push Generated Dossier
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add latest.json archive/
+          if git diff --staged --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "chore: update weekly CBRNE dossier"
+            git push
+          fi
 
-  - name: Validate Environment
-    env:
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-    run: |
-      if [ -z "$GEMINI_API_KEY" ]; then
-        echo "Missing GEMINI_API_KEY secret."
-        exit 1
-      fi
-
-  - name: Generate Weekly Dossier
-    env:
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-    run: |
-      python -m scripts.build_dossier
-
-  - name: Upload Generated Reports
-    if: success()
-    uses: actions/upload-artifact@v4
-    with:
-      name: weekly-cbrne-dossier
-      path: reports/
-      if-no-files-found: warn
-      retention-days: 30
+      - name: Upload Generated Reports
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-cbrne-dossier
+          path: |
+            latest.json
+            archive/
+          if-no-files-found: warn
+          retention-days: 30

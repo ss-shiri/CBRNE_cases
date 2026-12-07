@@ -3,188 +3,142 @@
 
 <head>
     <meta charset="UTF-8">
-
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
-
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description"
           content="CBRNE Cases: Public research, historical documentation and evidence-based safety analysis.">
-
     <title>CBRNE Cases | Research Archive</title>
-
     <link rel="stylesheet" href="assets/css/style.css">
 </head>
 
 <body>
-
-<header class="site-header">
-
-    <div class="container">
-
-        <h1>CBRNE Cases</h1>
-
-        <p>
-            Research, Documentation and Public Safety Intelligence
-        </p>
-
-        <nav>
-            <a href="index.html">Home</a>
-            <a href="archive.html">Archive</a>
-            <a href="latest.json">Latest Report Data</a>
-        </nav>
-
-    </div>
-
-</header>
-
-
-<main class="container">
-
-    <section class="hero">
-
-        <h2>CBRNE Research and Documentation</h2>
-
-        <p>
-            An independent research archive dedicated to
-            documenting publicly available information,
-            historical incidents and evidence-based
-            public safety analysis.
-        </p>
-
-        <a href="archive.html" class="button">
-            Explore Archive
-        </a>
-
-    </section>
-
-
-    <section class="about">
-
-        <h2>About This Project</h2>
-
-        <p>
-            CBRNE Cases provides structured documentation
-            of publicly reported incidents and related
-            research.
-        </p>
-
-        <p>
-            The project emphasizes source verification,
-            transparent methodology and responsible
-            information sharing.
-        </p>
-
-    </section>
-
-
-    <section class="latest-report">
-
-        <h2>Latest Research Report</h2>
-
-        <div id="latest-report-content">
-
-            <p>Loading latest report...</p>
-
+    <header class="site-header">
+        <div class="container">
+            <h1>CBRNE Cases</h1>
+            <p>Research, Documentation and Public Safety Intelligence</p>
+            <nav>
+                <a href="index.html">Home</a>
+                <a href="archive.html">Archive</a>
+                <a href="latest.json">Latest Report Data</a>
+            </nav>
         </div>
+    </header>
 
-    </section>
+    <main class="container">
+        <section class="hero">
+            <h2>CBRNE Research and Documentation</h2>
+            <p>
+                An independent research archive dedicated to
+                documenting publicly available information,
+                historical incidents and evidence-based
+                public safety analysis.
+            </p>
+            <a href="archive.html" class="button">Explore Archive</a>
+        </section>
 
+        <section class="about">
+            <h2>About This Project</h2>
+            <p>
+                CBRNE Cases provides structured documentation
+                of publicly reported incidents and related
+                research.
+            </p>
+            <p>
+                The project emphasizes source verification,
+                transparent methodology and responsible
+                information sharing.
+            </p>
+        </section>
 
-    <section class="research-principles">
+        <section class="latest-report">
+            <h2>Latest Research Report</h2>
+            <div id="latest-report-content">
+                <p>Loading latest report...</p>
+            </div>
+        </section>
 
-        <h2>Research Principles</h2>
+        <section class="research-principles">
+            <h2>Research Principles</h2>
+            <ul>
+                <li>Evidence-based documentation</li>
+                <li>Publicly available sources</li>
+                <li>Source reliability assessment</li>
+                <li>Historical and defensive analysis</li>
+                <li>Human review before publication</li>
+            </ul>
+        </section>
+    </main>
 
-        <ul>
-            <li>Evidence-based documentation</li>
-            <li>Publicly available sources</li>
-            <li>Source reliability assessment</li>
-            <li>Historical and defensive analysis</li>
-            <li>Human review before publication</li>
-        </ul>
+    <footer class="site-footer">
+        <div class="container">
+            <p>CBRNE Cases Research Archive</p>
+            <p>Public Research and Defensive Awareness</p>
+        </div>
+    </footer>
 
-    </section>
+    <script>
+        function extractSummary(data) {
+            if (typeof data.summary === "string" && data.summary.trim()) {
+                return data.summary.trim();
+            }
 
-</main>
+            if (data.domains && typeof data.domains === "object") {
+                const activeDomains = Object.entries(data.domains)
+                    .filter(([, report]) => report && report.status === "Analysis completed")
+                    .map(([name]) => name.toUpperCase());
 
+                if (activeDomains.length > 0) {
+                    return `Analyzed domains: ${activeDomains.join(", ")}.`;
+                }
+            }
 
-<footer class="site-footer">
-
-    <div class="container">
-
-        <p>CBRNE Cases Research Archive</p>
-
-        <p>
-            Public Research and Defensive Awareness
-        </p>
-
-    </div>
-
-</footer>
-
-
-<script>
-
-async function loadLatestReport() {
-
-    const container = document.getElementById(
-        "latest-report-content"
-    );
-
-    try {
-
-        const response = await fetch("latest.json");
-
-        if (!response.ok) {
-            throw new Error("Unable to load report");
+            return "Latest dossier data is available.";
         }
 
-        const data = await response.json();
+        async function loadLatestReport() {
+            const container = document.getElementById("latest-report-content");
 
-        if (!data.title) {
-            container.textContent =
-                "No published report available.";
+            try {
+                const response = await fetch("latest.json");
+                if (!response.ok) {
+                    throw new Error("Unable to load report");
+                }
 
-            return;
+                const data = await response.json();
+                const meta = data && data.metadata ? data.metadata : {};
+                const reportTitle = data.title || meta.dossier_id || "";
+
+                if (!reportTitle) {
+                    container.textContent = "No published report available.";
+                    return;
+                }
+
+                const title = document.createElement("h3");
+                title.textContent = reportTitle;
+
+                const summary = document.createElement("p");
+                summary.textContent = extractSummary(data);
+
+                const date = document.createElement("p");
+                date.textContent = "Date: " + (data.date || meta.generated_at || "Unknown");
+
+                container.replaceChildren(title, summary, date);
+
+                const reportLink = data.file || (meta.dossier_id && meta.language
+                    ? `archive/${meta.dossier_id}_${meta.language}.md`
+                    : "archive.html");
+
+                const link = document.createElement("a");
+                link.href = reportLink;
+                link.textContent = "Read Full Report";
+                link.className = "button";
+                container.appendChild(link);
+            } catch (error) {
+                container.textContent = "Latest report is currently unavailable.";
+            }
         }
 
-        const title = document.createElement("h3");
-        title.textContent = data.title;
-
-        const summary = document.createElement("p");
-        summary.textContent = data.summary || "";
-
-        const date = document.createElement("p");
-        date.textContent = "Date: " + (data.date || "Unknown");
-
-        container.replaceChildren(
-            title,
-            summary,
-            date
-        );
-
-        if (data.file) {
-
-            const link = document.createElement("a");
-
-            link.href = data.file;
-            link.textContent = "Read Full Report";
-            link.className = "button";
-
-            container.appendChild(link);
-        }
-
-    } catch (error) {
-
-        container.textContent =
-            "Latest report is currently unavailable.";
-
-    }
-
-}
-
-loadLatestReport();
-
-</script>
-
+        loadLatestReport();
+    </script>
 </body>
+
 </html>

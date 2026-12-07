@@ -1,16 +1,14 @@
-"""
-Source verification module.
+from __future__ import annotations
 
-Evaluates the quality and completeness of research sources.
-"""
-
+from datetime import datetime, timezone
+from typing import Any
 from urllib.parse import urlparse
-from datetime import datetime
 
 
 class SourceVerifier:
+    """Evaluates the quality and metadata completeness of research sources."""
 
-    TRUSTED_DOMAINS = [
+    TRUSTED_DOMAINS: tuple[str, ...] = (
         "who.int",
         "un.org",
         "iaea.org",
@@ -19,68 +17,78 @@ class SourceVerifier:
         "europa.eu",
         "gov.uk",
         "pubmed.ncbi.nlm.nih.gov",
-    ]
+    )
 
-    def validate_url(self, url):
-
+    def validate_url(self, url: Any) -> bool:
         if not isinstance(url, str):
             return False
 
-        parsed = urlparse(url)
+        cleaned = url.strip()
+        if not cleaned:
+            return False
+
+        try:
+            parsed = urlparse(cleaned)
+            _ = parsed.port
+        except ValueError:
+            return False
 
         return (
             parsed.scheme in ("http", "https")
             and bool(parsed.netloc)
             and bool(parsed.hostname)
+            and not parsed.username
+            and not parsed.password
         )
 
-    def check_domain(self, url):
-
+    def check_domain(self, url: Any) -> bool:
         if not self.validate_url(url):
             return False
 
-        hostname = urlparse(url).hostname.lower()
-
+        hostname = (urlparse(str(url).strip()).hostname or "").lower()
         return any(
-            hostname == domain
-            or hostname.endswith("." + domain)
+            hostname == domain or hostname.endswith("." + domain)
             for domain in self.TRUSTED_DOMAINS
         )
 
-    def verify_metadata(self, source):
+    @staticmethod
+    def _has_non_empty_str(value: Any) -> bool:
+        return isinstance(value, str) and bool(value.strip())
 
-        required_fields = [
-            "title",
-            "url",
-            "publisher",
-        ]
+    def verify_metadata(self, source: Any) -> dict[str, Any]:
+        if not isinstance(source, dict):
+            return {
+                "valid": False,
+                "missing_fields": ["title", "url", "publisher"],
+                "valid_url": False,
+                "trusted_domain": False,
+                "verified_at": datetime.now(timezone.utc).isoformat(),
+            }
 
+        required_fields = ("title", "url", "publisher")
         missing = [
             field
             for field in required_fields
-            if not source.get(field)
+            if not self._has_non_empty_str(source.get(field))
         ]
 
-        valid_url = self.validate_url(
-            source.get("url", "")
-        )
-
-        trusted_domain = (
-            self.check_domain(source.get("url", ""))
-            if valid_url else False
-        )
+        raw_url = source.get("url", "")
+        valid_url = self.validate_url(raw_url)
+        trusted_domain = self.check_domain(raw_url) if valid_url else False
 
         return {
             "valid": not missing and valid_url,
             "missing_fields": missing,
             "valid_url": valid_url,
             "trusted_domain": trusted_domain,
-            "verified_at": datetime.utcnow().isoformat(),
+            "verified_at": datetime.now(timezone.utc).isoformat(),
         }
 
-    def evaluate_source(self, source):
-
+    def evaluate_source(self, source: Any) -> dict[str, Any]:
         result = self.verify_metadata(source)
+        if not isinstance(source, dict):
+            result["quality_score"] = 0
+            return result
 
         score = 0
 
@@ -90,18 +98,18 @@ class SourceVerifier:
         if result["trusted_domain"]:
             score += 30
 
-        if source.get("publisher"):
+        if self._has_non_empty_str(source.get("publisher")):
             score += 15
 
-        if source.get("publication_date"):
+        published = source.get("published_at") or source.get("publication_date")
+        if self._has_non_empty_str(published):
             score += 10
 
-        if source.get("author"):
+        if self._has_non_empty_str(source.get("author")):
             score += 10
 
-        if source.get("title"):
+        if self._has_non_empty_str(source.get("title")):
             score += 5
 
         result["quality_score"] = score
-
         return result

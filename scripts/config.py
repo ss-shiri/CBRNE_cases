@@ -4,31 +4,42 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT_DIR / ".env", override=False)
 
 
 def env_str(name: str, default: str = "") -> str:
-    return os.getenv(name, default).strip()
+    value = os.getenv(name)
+    if value is None:
+        return default.strip()
+    return value.strip()
 
 
 def env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
     try:
-        return int(os.getenv(name, str(default)))
+        return int(raw.strip())
     except (TypeError, ValueError):
         return default
 
 
 def env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
     try:
-        return float(os.getenv(name, str(default)))
+        return float(raw.strip())
     except (TypeError, ValueError):
         return default
 
 
 @dataclass(frozen=True)
 class Settings:
-
     # Application
     app_name: str = "CBRNE Intelligence"
     app_version: str = "2.0.0"
@@ -44,96 +55,41 @@ class Settings:
 
     # Google Gemini API
     gemini_api_key: str = env_str("GEMINI_API_KEY")
-
-    gemini_model: str = env_str(
-        "GEMINI_MODEL",
-        "gemini-2.5-flash"
-    )
-
-    gemini_timeout: int = env_int(
-        "GEMINI_TIMEOUT",
-        240
-    )
-
-    gemini_max_retries: int = env_int(
-        "GEMINI_MAX_RETRIES",
-        3
-    )
-
-    gemini_max_tokens: int = env_int(
-        "GEMINI_MAX_TOKENS",
-        12000
-    )
-
-    gemini_temperature: float = env_float(
-        "GEMINI_TEMPERATURE",
-        0.2
-    )
+    gemini_model: str = env_str("GEMINI_MODEL", "gemini-2.5-flash")
+    gemini_timeout: int = env_int("GEMINI_TIMEOUT", 240)
+    gemini_max_retries: int = env_int("GEMINI_MAX_RETRIES", 3)
+    gemini_max_tokens: int = env_int("GEMINI_MAX_TOKENS", 12000)
+    gemini_temperature: float = env_float("GEMINI_TEMPERATURE", 0.2)
 
     # Web Search
     web_search_enabled: bool = (
-        env_str("WEB_SEARCH_ENABLED", "true").lower()
-        == "true"
+        env_str("WEB_SEARCH_ENABLED", "true").lower() == "true"
     )
-
-    web_search_engine: str = env_str(
-        "WEB_SEARCH_ENGINE",
-        "auto"
-    )
-
-    web_search_max_results: int = env_int(
-        "WEB_SEARCH_MAX_RESULTS",
-        10
-    )
-
-    minimum_sources: int = env_int(
-        "MINIMUM_SOURCES",
-        2
-    )
-
-    maximum_sources: int = env_int(
-        "MAXIMUM_SOURCES",
-        15
-    )
+    web_search_engine: str = env_str("WEB_SEARCH_ENGINE", "auto")
+    web_search_max_results: int = env_int("WEB_SEARCH_MAX_RESULTS", 10)
+    minimum_sources: int = env_int("MINIMUM_SOURCES", 2)
+    maximum_sources: int = env_int("MAXIMUM_SOURCES", 15)
 
     # Publication
     site_url: str = env_str(
         "SITE_URL",
-        "https://ss-shiri.github.io/CBRNE_cases"
+        "https://ss-shiri.github.io/CBRNE_cases",
     ).rstrip("/")
 
     # Reporting
-    default_native_language: str = env_str(
-        "DEFAULT_NATIVE_LANGUAGE",
-        "fa"
-    )
-
+    default_native_language: str = env_str("DEFAULT_NATIVE_LANGUAGE", "fa")
     reporting_timezone: str = "UTC"
 
     # Telegram
-    telegram_bot_token: str = env_str(
-        "TELEGRAM_BOT_TOKEN"
-    )
-
-    telegram_channel_id: str = env_str(
-        "TELEGRAM_CHANNEL_ID"
-    )
-
+    telegram_bot_token: str = env_str("TELEGRAM_BOT_TOKEN")
+    telegram_channel_id: str = env_str("TELEGRAM_CHANNEL_ID")
     telegram_enabled: bool = (
-        env_str("TELEGRAM_ENABLED", "true").lower()
-        == "true"
+        env_str("TELEGRAM_ENABLED", "true").lower() == "true"
     )
 
     # Runtime
-    environment: str = env_str(
-        "ENVIRONMENT",
-        "production"
-    )
-
-    log_level: str = env_str(
-        "LOG_LEVEL",
-        "INFO"
-    )
+    environment: str = env_str("ENVIRONMENT", "production")
+    log_level: str = env_str("LOG_LEVEL", "INFO")
 
     @property
     def latest_file(self) -> Path:
@@ -156,51 +112,33 @@ class Settings:
         return self.root_dir / "archive.html"
 
     def validate(self) -> None:
-
         if not self.gemini_api_key:
-            raise RuntimeError(
-                "GEMINI_API_KEY is not configured."
-            )
+            raise ValueError("GEMINI_API_KEY is not configured.")
 
         if not self.gemini_model:
-            raise RuntimeError(
-                "GEMINI_MODEL cannot be empty."
-            )
+            raise ValueError("GEMINI_MODEL cannot be empty.")
 
         if not self.site_url.startswith("https://"):
-            raise RuntimeError(
-                "SITE_URL must use HTTPS."
-            )
+            raise ValueError("SITE_URL must use HTTPS.")
 
         if self.gemini_timeout <= 0:
-            raise RuntimeError(
-                "GEMINI_TIMEOUT must be positive."
-            )
+            raise ValueError("GEMINI_TIMEOUT must be positive.")
 
         if self.gemini_max_retries < 1:
-            raise RuntimeError(
-                "GEMINI_MAX_RETRIES must be at least 1."
-            )
+            raise ValueError("GEMINI_MAX_RETRIES must be at least 1.")
 
         if self.gemini_max_tokens <= 0:
-            raise RuntimeError(
-                "GEMINI_MAX_TOKENS must be positive."
-            )
+            raise ValueError("GEMINI_MAX_TOKENS must be positive.")
 
         if not 0 <= self.gemini_temperature <= 2:
-            raise RuntimeError(
-                "GEMINI_TEMPERATURE must be between 0 and 2."
-            )
+            raise ValueError("GEMINI_TEMPERATURE must be between 0 and 2.")
 
         if self.minimum_sources < 1:
-            raise RuntimeError(
-                "MINIMUM_SOURCES must be at least 1."
-            )
+            raise ValueError("MINIMUM_SOURCES must be at least 1.")
 
         if self.maximum_sources < self.minimum_sources:
-            raise RuntimeError(
-                "MAXIMUM_SOURCES cannot be smaller "
-                "than MINIMUM_SOURCES."
+            raise ValueError(
+                "MAXIMUM_SOURCES cannot be smaller than MINIMUM_SOURCES."
             )
 
 

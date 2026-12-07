@@ -1,25 +1,61 @@
-# Core dependencies
-google-generativeai
-requests
-beautifulsoup4
+name: Weekly CBRNE Intelligence Dossier
 
-# Data processing
-python-dateutil>=2.9.0
-PyYAML>=6.0.1
+on: schedule:
 
-# HTML rendering
-Jinja2>=3.1.4
-Markdown>=3.6
+- cron: '0 6 * * 1'
 
-# Configuration and environment
-python-dotenv>=1.0.1
 
-# Google Gemini API
-google-genai>=1.0.0
+workflow_dispatch:
 
-# Testing
-pytest>=8.2.0
-pytest-cov>=5.0.0
+permissions: contents: read
 
-# Validation
-jsonschema>=4.22.0
+concurrency: group: weekly-dossier cancel-in-progress: false
+
+jobs: generate-dossier: runs-on: ubuntu-latest timeout-minutes: 30
+
+steps:
+  - name: Checkout Repository
+    uses: actions/checkout@v4
+
+  - name: Set up Python
+    uses: actions/setup-python@v5
+    with:
+      python-version: '3.11'
+
+  - name: Verify Project Files
+    run: |
+      echo "Checking project files..."
+      test -f requirements.txt
+      test -f scripts/build_dossier.py
+      echo "Requirements:"
+      cat -n requirements.txt
+
+  - name: Install Dependencies
+    run: |
+      python -m pip install --upgrade pip
+      python -m pip install -r requirements.txt
+
+  - name: Validate Environment
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    run: |
+      if [ -z "$GEMINI_API_KEY" ]; then
+        echo "Missing GEMINI_API_KEY secret."
+        exit 1
+      fi
+
+  - name: Generate Weekly Dossier
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+    run: |
+      python -m scripts.build_dossier
+
+  - name: Upload Generated Reports
+    if: success()
+    uses: actions/upload-artifact@v4
+    with:
+      name: weekly-cbrne-dossier
+      path: reports/
+      if-no-files-found: warn
+      retention-days: 30

@@ -2,16 +2,10 @@
 <html lang="en">
 
 <head>
-
     <meta charset="UTF-8">
-
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
-
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CBRNE Cases - Native Interface</title>
-
     <style>
-
         :root {
             --background: #f4f6f8;
             --surface: #ffffff;
@@ -82,138 +76,91 @@
             color: white;
             padding: 25px;
         }
-
     </style>
-
 </head>
 
 <body>
+    <header>
+        <h1>CBRNE Cases</h1>
+        <p>Research and Public Safety Documentation</p>
+        <nav>
+            <a href="index-native.html">Home</a>
+            <a href="archive.html">Archive</a>
+            <a href="latest.json">Latest Data</a>
+        </nav>
+    </header>
 
-<header>
+    <main>
+        <section>
+            <h2>About the Project</h2>
+            <p>
+                CBRNE Cases is a research and documentation
+                platform focused on publicly available
+                information and historical records.
+            </p>
+        </section>
 
-    <h1>CBRNE Cases</h1>
+        <section>
+            <h2>Research Objectives</h2>
+            <ul>
+                <li>Historical incident documentation</li>
+                <li>Evidence verification</li>
+                <li>Source reliability assessment</li>
+                <li>Public safety awareness</li>
+                <li>Defensive research and analysis</li>
+            </ul>
+        </section>
 
-    <p>
-        Research and Public Safety Documentation
-    </p>
+        <section>
+            <h2>Research Archive</h2>
+            <p>Explore previously published research reports.</p>
+            <a class="button" href="archive.html">Open Archive</a>
+        </section>
 
-    <nav>
+        <section>
+            <h2>Latest Report</h2>
+            <div id="latest">Loading...</div>
+        </section>
+    </main>
 
-        <a href="index-native.html">Home</a>
+    <footer>
+        <p>CBRNE Cases Research Archive</p>
+        <p>Evidence-Based Public Safety Research</p>
+    </footer>
 
-        <a href="archive.html">Archive</a>
+    <script>
+        fetch("latest.json")
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error("Request failed");
+                }
+                return response.json();
+            })
+            .then(data => {
+                const container = document.getElementById("latest");
+                const meta = data && data.metadata ? data.metadata : {};
+                const title = data.title || meta.dossier_id || "";
 
-        <a href="latest.json">Latest Data</a>
+                if (!title) {
+                    container.textContent = "No report available.";
+                    return;
+                }
 
-    </nav>
+                const heading = document.createElement("h3");
+                heading.textContent = title;
 
-</header>
+                const info = document.createElement("p");
+                const generatedAt = data.date || meta.generated_at || "Unknown";
+                const totalSources = meta.total_sources ?? (Array.isArray(data.sources) ? data.sources.length : 0);
+                info.textContent = `Generated: ${generatedAt} | Sources: ${totalSources}`;
 
-
-<main>
-
-    <section>
-
-        <h2>About the Project</h2>
-
-        <p>
-            CBRNE Cases is a research and documentation
-            platform focused on publicly available
-            information and historical records.
-        </p>
-
-    </section>
-
-
-    <section>
-
-        <h2>Research Objectives</h2>
-
-        <ul>
-
-            <li>Historical incident documentation</li>
-
-            <li>Evidence verification</li>
-
-            <li>Source reliability assessment</li>
-
-            <li>Public safety awareness</li>
-
-            <li>Defensive research and analysis</li>
-
-        </ul>
-
-    </section>
-
-
-    <section>
-
-        <h2>Research Archive</h2>
-
-        <p>
-            Explore previously published research reports.
-        </p>
-
-        <a class="button" href="archive.html">
-            Open Archive
-        </a>
-
-    </section>
-
-
-    <section>
-
-        <h2>Latest Report</h2>
-
-        <div id="latest">
-
-            Loading...
-
-        </div>
-
-    </section>
-
-</main>
-
-
-<footer>
-
-    <p>CBRNE Cases Research Archive</p>
-
-    <p>Evidence-Based Public Safety Research</p>
-
-</footer>
-
-
-<script>
-
-fetch("latest.json")
-    .then(response => {
-
-        if (!response.ok) {
-            throw new Error("Request failed");
-        }
-
-        return response.json();
-
-    })
-    .then(data => {
-
-        const container = document.getElementById("latest");
-
-        container.textContent =
-            data.title || "No report available.";
-
-    })
-    .catch(() => {
-
-        document.getElementById("latest").textContent =
-            "Report information unavailable.";
-
-    });
-
-</script>
-
+                container.replaceChildren(heading, info);
+            })
+            .catch(() => {
+                document.getElementById("latest").textContent =
+                    "Report information unavailable.";
+            });
+    </script>
 </body>
 
 </html>

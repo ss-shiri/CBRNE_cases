@@ -1,5 +1,4 @@
 # Core dependencies
-google-generativeai
 requests
 beautifulsoup4
 

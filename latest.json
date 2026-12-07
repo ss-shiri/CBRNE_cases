@@ -1,11 +1,44 @@
 {
-    "project": "CBRNE Cases",
-    "version": "1.0.0",
-    "title": null,
-    "date": null,
-    "summary": "No research report has been published yet.",
-    "category": null,
-    "file": null,
-    "status": "No published report",
-    "last_updated": "2026-12-05"
+  "metadata": {
+    "dossier_id": "cbrne-initial-2026-12-07",
+    "generated_at": "2026-12-07T00:00:00Z",
+    "language": "en",
+    "total_sources": 1
+  },
+  "title": "CBRNE Public Safety and Preparedness Baseline",
+  "date": "2026-12-07",
+  "summary": "Initial baseline dossier initialized from verified public safety documentation pending automated weekly research runs.",
+  "file": "archive/cbrne-initial-2026-12-07_en.md",
+  "domains": {
+    "chemical": {
+      "status": "Analysis completed",
+      "findings": [
+        "Baseline public health preparedness and toxicological reporting reference initialized."
+      ]
+    },
+    "biological": {
+      "status": "Pending research run",
+      "findings": []
+    },
+    "radiological": {
+      "status": "Pending research run",
+      "findings": []
+    },
+    "nuclear": {
+      "status": "Pending research run",
+      "findings": []
+    },
+    "explosive": {
+      "status": "Pending research run",
+      "findings": []
+    }
+  },
+  "sources": [
+    {
+      "title": "WHO Chemical Incidents Public Health Preparedness",
+      "url": "https://www.who.int/health-topics/chemical-incidents",
+      "publisher": "www.who.int",
+      "published_at": "2026-12-01"
+    }
+  ]
 }

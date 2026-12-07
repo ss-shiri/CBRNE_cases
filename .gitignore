@@ -26,6 +26,7 @@ desktop.ini
 # Test artifacts
 .pytest_cache/
 .coverage
+.coverage.*
 htmlcov/
 
 # Logs
@@ -36,6 +37,7 @@ logs/
 *.tmp
 *.bak
 *.temp
+*.orig
 
 # Build artifacts
 build/
